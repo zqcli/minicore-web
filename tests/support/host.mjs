@@ -1,6 +1,6 @@
 // Real Host process, storage, tools and TLS. Only model replies are controlled here.
 import { createServer } from 'node:http';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -155,7 +155,7 @@ export function initialAgent(model = MODEL) {
 
 export async function hostFixture({ binary = process.env.MINICORE_HOST_BIN, directories = true, api = 'chat_completions', agent = initialAgent() } = {}) {
   if (!binary) throw new Error('Set MINICORE_HOST_BIN to the compiled minicore-host executable');
-  const directory = await mkdtemp(join(tmpdir(), 'minicore-web-'));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'minicore-web-')));
   const workspace = join(directory, 'workspace');
   await mkdir(workspace);
   await mkdir(join(workspace, 'subdirectory'));
