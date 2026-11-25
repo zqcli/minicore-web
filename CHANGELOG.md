@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.2 — 2026-11-25
+
+- Validate against fixed MiniCore Host 0.12.11 / SPEC 4.11.6 at revision
+  `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`; update deployment guidance,
+  CI and static cache metadata without changing the native WSS protocol.
+- Preserve queued and historical message provenance. Only user-authored queued
+  inputs offer edit/delete controls; Agent inputs are counted separately and
+  never recalled or resent as user drafts. Live, reopened and exported messages
+  label Agent provenance rather than attributing internal results to You.
+- Accept overlapping output repair reads when live deltas have already filled
+  the gap; retain real stalled-read failures and ignore abandoned read results.
+- Preserve buffered tool output across history rebuilds and keep retained completed
+  Turns outside the loaded history window from appearing as live tail content.
+- Use the current connection's operation grant during reconnect initialization;
+  preserve leading U+FEFF in exact output and permit explicit failed-read recovery.
+- Canonicalize temporary test paths before configuring Host so real WSS and
+  browser directory tests use the same native paths on macOS and Linux.
+- Update the test-only `ws` dependency to 8.23.0 to remove reported memory
+  disclosure and memory-exhaustion advisories. Browser WSS remains native.
+
 ## 0.1.1 — 2026-11-16
 
 - Validate against fixed MiniCore Host 0.12.5 / SPEC 4.11.4; update deployment

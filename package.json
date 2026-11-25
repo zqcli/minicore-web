@@ -1,6 +1,6 @@
 {
   "name": "minicore-web",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "A static web client for MiniCore Host",
@@ -17,6 +17,6 @@
   },
   "devDependencies": {
     "playwright": "1.62.1",
-    "ws": "8.18.3"
+    "ws": "8.23.0"
   }
 }

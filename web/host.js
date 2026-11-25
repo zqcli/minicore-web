@@ -137,7 +137,7 @@ export const sourceKey = source => JSON.stringify([source.host_id, source.host_i
 const encoder = new TextEncoder();
 // One exact source/channel. Pending ranges are retained until the gap is explicitly read.
 export class OutputBuffer {
-  constructor(source, channel, end = 0) { this.source = { ...source }; this.key = sourceKey(source); this.channel = channel; this.end = end; this.position = 0; this.textValue = ''; this.decoder = new TextDecoder('utf-8', { fatal: true }); this.pieces = []; this.completed = false; this.fault = null; }
+  constructor(source, channel, end = 0) { this.source = { ...source }; this.key = sourceKey(source); this.channel = channel; this.end = end; this.position = 0; this.textValue = ''; this.decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }); this.pieces = []; this.completed = false; this.fault = null; }
   add(source, range) {
     if (sourceKey(source) !== this.key || range.channel !== this.channel) throw new HostError('protocol', 'Output source does not match');
     const bytes = encoder.encode(range.text);

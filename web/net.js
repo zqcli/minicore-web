@@ -45,7 +45,9 @@ function run(operation) {
   operation.config_revision = operation.spec.expected_config_revision ?? (S.state?.session && S.state.session.id === operation.target.session_id ? S.state.session.config_revision : session?.config_revision);
   if (operation.kind === 'update_agent') operation.config_revision = operation.spec.expected_config_revision ?? S.state.agent?.config_revision;
   operation.controller_revision = app.observation?.state?.controller_revision;
-  operation.queuedText = S.state?.queue.find(q => q.id === operation.spec.input_id)?.text;
+  const queued = S.state?.session?.id === operation.target.session_id && S.state?.session?.agent_id === operation.target.agent_id ? S.state.queue.find(q => q.id === operation.spec.input_id) : null;
+  operation.queuedSource = queued?.source && structuredClone(queued.source);
+  operation.queuedText = MC.isUserInput(queued) ? queued.text : undefined;
   repaint();
   app.execute(operation).then(result => finish(operation, { ok: result.acceptance !== 'rejected', ...result })).catch(error => {
     const receipt = error.receipt || operation.receipt;

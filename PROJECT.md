@@ -1,5 +1,111 @@
 # MiniCore Web
 
+## 0.1.2 Host adaptation — verified local delivery
+
+- 2026-11-25: clone Web `dev` at `d4ae0bff62c1f3ef2692f962ad5705eafc36f7c2`
+  into a sibling of minicore-tui. Preserve all pre-existing uncommitted TUI and
+  Host changes; implementation is limited to this Web repository.
+- Companion backend: Host 0.12.11 / SPEC 4.11.6, exact revision
+  `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`. A read-only remote `dev` lookup
+  confirmed that revision. Build a separate clean checkout at `.cache/host`
+  with `cargo +1.90.0 build --package minicore-host --locked`; do not validate
+  against the adjacent Host's modified sources or its pre-existing binary.
+- Scope: update the documented/CI Host pin and Web patch/cache metadata, retain
+  native queued/history message provenance, and prevent internal Agent messages
+  from entering user edit/delete/resend flows. Keep the existing Web layout,
+  native WSS, incremental rendering, browser keys and mobile behavior.
+- The specification was updated before the provenance implementation. The
+  requested `gpt-6.1-terra` / `max` workers could not start because the model is
+  not configured. Independent workers instead inherit the available model with
+  requested `max` reasoning; effective runtime parameters are not independently
+  attested. Workers own disjoint implementation and verification paths.
+- Baseline: Node 24.15.0 / npm 11.12.1; 107 unit/UI cases pass. The first real
+  integration run passes 6/7 and all seven browser cases fail during directory
+  selection because macOS maps temporary `/var/...` paths to `/private/var/...`.
+  Canonicalize the fixture directory before configuring Host, retaining the
+  exact assertions and actual native paths. After that repair, all seven
+  existing WSS and seven existing Chromium scenarios pass on the fixed Host.
+- Install the matching Playwright 1.62.1 Chromium revision 1234 locally. These
+  browser checks run successfully here; the older 0.1.1 socket restriction below
+  is historical, not a blocker in this run. Screenshots remain local under the
+  ignored `test-results/` directory.
+- `npm ci` initially reports `ws` advisories GHSA-58qx-3vcg-4xpx and
+  GHSA-96hv-2xvq-fx4p. Update only the test client's `ws` to exact 8.23.0;
+  `npm audit` then reports zero vulnerabilities. Production browser WSS remains
+  the browser's native implementation.
+- Do not copy the adjacent unpublished Host/TUI partial-output retry behavior:
+  fixed Host 0.12.11 retries transient model failures only before visible output
+  or usage. A byte-zero range alone does not identify a new attempt and must
+  continue to support ordinary replay/repair without clearing accepted content.
+- Additional confirmed Web boundaries: overlapping output reads incorrectly
+  install a permanent recovery fault; old asynchronous reads project after
+  navigation; canonical tool-call rebuilds discard accepted live output; a full
+  retained baseline can append completed off-window models as live tail rows;
+  reconnect initialization temporarily consults the previous rendered operation
+  grant; default UTF-8 decoding strips a leading U+FEFF from exact text.
+  These are presentation/observation defects, not missing Host execution features.
+- The output-race regression first fails 7/10 cases; the captured-request-start
+  check and current-connection/observation guards make all ten pass. A further
+  four cases expose that a healthy subscription cannot explicitly recover a
+  timed-out read. Preserve genuine faults, provide Refresh view, and retry only
+  observation reads after an explicit fresh Session snapshot.
+- Local commit `3bf20a1` contains the independently validated canonical fixture
+  repair. Remaining implementation and documentation are committed only after
+  combined final validation. No remote push or release tag is part of this task.
+- The service-worker version update initially exposes an obsolete 0.1.1 cache
+  expectation; update the owned-cache fixture for 0.1.2 without weakening cache
+  isolation. The first new delegation test incorrectly assumes provider content
+  is a bare string; read actual text parts and verify native task/source history.
+  The initial browser Agent-dialog locator omits its accessible timestamp suffix;
+  match the real accessible name while retaining exact source/body assertions.
+- The readiness/BOM worker later fails with `InvalidProviderResponse` before
+  creating files. The coordinator takes over those edits and their red/green
+  regressions instead of claiming the delegated work succeeded. An independent
+  provenance review reports no substantive defect; the coordinator additionally
+  checks the baseline repair does not hide previously live partial output or
+  retained output lacking a native history position.
+
+### Final combined validation
+
+All commands below complete against the combined 0.1.2 source tree. Independent
+Host fixtures use separate temporary configuration/storage/workspaces and close
+their processes; only model/provider replies are controlled.
+
+| Command | Actual result |
+| --- | --- |
+| `npm ci` | Clean lockfile installation succeeds; zero vulnerabilities. |
+| `npm run check` | 39 JavaScript modules and relative imports pass. |
+| `npm test` | 145 pass; 0 fail, skipped or cancelled. |
+| `npm run build` | Static `dist/` built for Web 0.1.2. |
+| `npm audit` | Zero vulnerabilities. |
+| `MINICORE_HOST_BIN="$PWD/.cache/host/target/debug/minicore-host" npm run test:integration` | 10 real TLS/WSS tests pass; 0 fail, skipped or cancelled. |
+| `MINICORE_HOST_BIN="$PWD/.cache/host/target/debug/minicore-host" npm run test:browser` | 8 desktop/mobile Chromium scenarios pass; 0 fail, skipped or cancelled. |
+| `git diff --check` | Passes. |
+
+- New WSS checks exercise native automatic 503 retry in the original Turn/Load/
+  response (one Web input), a failed local read with its real reason, and default
+  Agent/Session creation with inherited configuration and child provenance.
+- The new browser case gates the real parent while a real child finishes,
+  verifies the Agent-only pending count, live source label and absence of user
+  edit/delete/resend actions, then checks exact clipboard text/source after
+  Session navigation and a page reload. Successful local screenshots include
+  `provenance-agent-{queued,actions,history}-desktop.png` in `test-results/`.
+  Existing desktop/mobile behavior scenarios also pass; screenshots are artifacts,
+  not a claim of pixel-by-pixel visual comparison.
+- New deterministic module checks expose legal overlapping range-read races,
+  stale navigation/reconnect results, explicit observation-only recovery and persistent
+  faults, 120-record history windows, canonical ToolResult precedence, current
+  connection permissions, leading U+FEFF, and native input provenance. These
+  synthesize exact client interleavings; they do not assert arbitrary Host order.
+- Browser fixtures serve `web/`; the independent static build passes, but this run
+  does not establish production deployment, subdirectory/offline PWA operation,
+  process-restart durability, every compaction/tool boundary, or live external
+  provider behavior. Physical Safari/IME and OS keyboards remain unverified.
+- No remote push, release tag, deployment, production Host restart or existing
+  data-root change occurs. Adjacent Host/TUI work remains untouched. The clean
+  `.cache/host` checkout and generated build/test artifacts remain ignored.
+
+
 ## 0.1.1 upgrade — delivered and verified
 
 - 2026-11-16: user authorized the Web upgrade following the read-only TUI/Web

@@ -1,8 +1,8 @@
 # MiniCore Web specification
 
-Design baseline: **0.1.1, 2026-11-16**. This document specifies the independent
-browser client. The matching backend is **MiniCore Host 0.12.5 / SPEC 4.11.4**,
-fixed source `355d4b8bac4a3a634cd83a49fbf33fea7b67a262`.
+Design baseline: **0.1.2, 2026-11-25**. This document specifies the independent
+browser client. The matching backend is **MiniCore Host 0.12.11 / SPEC 4.11.6**,
+fixed source `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`.
 
 ## 1. Ownership and deployment
 
@@ -25,6 +25,9 @@ fixed source `355d4b8bac4a3a634cd83a49fbf33fea7b67a262`.
 - Connection recovery reads observations; it never retries business writes,
   restores execution or takes operation rights from another connection. Read-only
   users may read and edit local drafts. Native operation guards remain authoritative.
+- The current connection's `can_operate` grant is authoritative for action
+  guards even while catalog initialization reads are pending. A previous
+  connection's rendered permission must not authorize new writes.
 
 ## 2. Complete errors and original targets
 
@@ -80,6 +83,22 @@ fixed source `355d4b8bac4a3a634cd83a49fbf33fea7b67a262`.
 - Preserve Host reasoning part/item boundaries exactly. Tokens within one part
   concatenate; real boundaries are supplied by Host. Web does not insert a line
   break per delta, guess boundaries from headings or reconstruct old merged text.
+- Exact decoded native output includes an initial U+FEFF when present; text
+  decoders must not silently strip source content as a transport BOM.
+- A range repair may overlap live deltas received while its read is pending.
+  Merge the exact native bytes once and evaluate progress against the captured
+  request start, not the buffer position after the await. Duplicate bytes do not
+  mean unavailable output. Real stalled/invalid reads still report recovery
+  failure. A read abandoned by navigation or connection replacement cannot
+  mutate or publish into the replacement observation.
+- Explicit observation recovery may retry failed output *reads* after refreshing
+  the selected Session snapshot; it never resends a business operation. Persistent
+  read failures remain visible and do not spin in an automatic retry loop.
+- Rebuilding canonical assistant/tool-call structure reapplies already accepted
+  output bytes, without overriding a completed canonical ToolResult. A retained
+  completed Turn from a full baseline is not a new live tail item when it lies
+  outside the loaded history window. Paging inserts its content in native history
+  order once; active model/tool output remains visible while streaming.
 - Tool-only empty assistant bodies do not add visible spacers. Whitespace-only
   bodies may be hidden, but actual partial/recovery notices stay visible. Preserve
   canonical block identity and meaningful whitespace inside real text.
@@ -98,6 +117,19 @@ fixed source `355d4b8bac4a3a634cd83a49fbf33fea7b67a262`.
   controls; Wrap applies to the displayed page. Copy and export retain the full
   original text, including its final newline. Loading the remaining native
   output rebuilds these local display pages without changing native UTF-8 offsets.
+
+### Native input provenance
+
+- Retain native `MessageSource` on queued and bound messages. Only `user`
+  inputs enter the editable/removable steer and follow-up tray. Agent-authored
+  inputs remain Host-owned facts, counted separately without exposing internal
+  result JSON as a user draft. Do not infer provenance from JSON text.
+- Agent-authored history is labelled as Agent input/result, not "You", in live
+  views, reopen, search and export. Keep its exact text and native source identity
+  accessible; do not synthesize a delivery outcome or execute its JSON.
+- Reject attempts to edit/remove a known non-user queued input in the local
+  action boundary, without sending `input.remove`. Never resend an Agent result
+  through a user-message action.
 
 ## 6. Browser controls
 
@@ -128,13 +160,17 @@ The cache version changes with the Web release. Closing a tab does not stop Host
 
 | Area | Acceptance |
 | --- | --- |
-| Startup | Fixed Host 0.12.5 starts with a real config directory, TLS/WSS and empty-Host bootstrap; no old `--config` flag. |
+| Startup | Fixed Host 0.12.11 starts with a real config directory, TLS/WSS and empty-Host bootstrap; no old `--config` flag. |
 | Error continuity | Multi-line Unicode cause survives live output, reopen/history and export; optional fields stay native; delayed A errors remain attributed to A; recall and Copy retain full text. |
 | Catalog | Deferred old read/new rename, unknown Session during pending read, running/approval before an older summary, deletion, reconnect and foreground/background navigation. |
 | Compaction | Real acceptance followed by failed result, repeat observation, background target, Context cause, and successful/nonfailed results. |
 | Identity | Same titles, long prefixes, rename, running/idle and narrow mobile rows keep visible stable IDs and full native targets. |
 | Preview | Very large single-line Unicode and many-line output remain bounded in cards, signal truncation and preserve full data; full-output pages reconstruct the exact original text and Copy remains complete; normal tool cards and empty assistant spacing remain usable. |
 | Browser behavior | Captured Context target, menus across disconnect/read-only changes, composing Enter/Escape, existing send/steer/follow-up keys, native paste, focus and desktop/mobile flows. |
+| Native input provenance | Real Agent delegation results retain their source in queues and canonical history; user-only edit/delete, Agent count and labels, no user resend, exact source text in search/export. |
+| Output recovery | UTF-8 overlap during deferred reads does not become a permanent fault; old results do not refresh a new view; explicit snapshot recovery retries reads only; real stalls stay visible. |
+| History rebuild | Buffered tool output survives structural rebuilds; canonical results win; positioned completed baseline Turns outside a 120-record window page into native order rather than the live tail. |
+| Reconnect permission | Current native operation grant, not the previous rendered grant, guards writes during delayed initialization. |
 | Existing contracts | Static build, unit regressions, real Host WSS owners, storage/local tools, approvals, queues, cancellation, configuration, history, read-only/recovery and static-only PWA caching. |
 
 Use controllable model/tool boundaries only where explicitly labelled. Prefer

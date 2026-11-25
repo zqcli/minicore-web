@@ -50,7 +50,7 @@ export function openSettings() {
           h('button', { class: 'row flat', disabled: !lastError(), onclick: openLastError }, icon('warn', 'ri'), rowText('Last error', 'View the most recent error in this tab'))),
         h('h3', 'sec2', 'About'), h('div', 'list',
           h('div', 'row flat', rowText('Host'), h('span', 'val', HOST)),
-          h('div', 'row flat', rowText('MiniCore Web'), h('span', 'val', '0.1.1')),
+          h('div', 'row flat', rowText('MiniCore Web'), h('span', 'val', '0.1.2')),
           inst === 'prompt' && h('button', { class: 'row flat', onclick: installApp }, icon('down', 'ri'), rowText('Install app', 'Open MiniCore from your home screen')),
           inst === 'ios' && h('div', 'row flat', icon('share', 'ri'), rowText('Install app', 'Share → Add to Home Screen'),
             h('button', { class: 'ib s', 'aria-label': 'Dismiss', onclick: () => { localStorage.setItem('minicore.installHint', '1'); refreshSheets(); } }, icon('x', 'sm')))),

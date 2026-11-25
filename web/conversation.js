@@ -31,6 +31,7 @@ const trayPart = part($('tray'), t => [
     h('button', { class: 'btn sm', 'data-k': 'again' + id, disabled: !t.on }, icon('retry', 'xs'), 'Send again'),
     h('button', { class: 'ib s', 'aria-label': 'Edit instead', 'data-k': 'edit' + id }, icon('edit', 'sm')),
     h('button', { class: 'btn sm', 'data-k': 'discardMessage' + id }, 'Discard message'))),
+  t.agentCount > 0 && h('div', 'qcap', MC.plural(t.agentCount, 'Agent input') + ' pending'),
   t.q.items.length > 0 && h('div', 'qcap', 'Steers join this turn · follow-ups start the next'),
   t.q.items.map(q => h('div', { class: 'qp ' + q.kind, 'data-input': q.id },
     h('div', 'qbody', h('div', 'qhead', h('span', 'qk', icon(q.kind, 'xs'), (q.kind === 'steer' ? 'Steer ' : 'Follow-up ') + q.n)), h('span', 'qt', q.text)),
@@ -50,7 +51,7 @@ $('tray').addEventListener('click', e => {
   if (k === 'qmore') { qAll = !qAll; renderTray(); }
   else if (k === 'qedit' || k === 'qdelete') {
     const row = button.closest('.qp'), edit = k === 'qedit', id = row.dataset.input;
-    if (operating()) {
+    if (operating() && MC.isUserInput(S.state.queue.find(q => q.id === id))) {
       if (edit) edits.add(id);
       intent(MC.intents.unqueue(id, edit));
     }
@@ -67,7 +68,7 @@ $('tray').addEventListener('click', e => {
 });
 function renderTray() {
   const q = MC.queueView(S.state.queue, qAll);
-  trayPart({ lost: MC.unconfirmed(S).map(it => [it.id, it.text]), uncertain: draftOrigins.length > 0, q, on: operating() });
+  trayPart({ lost: MC.unconfirmed(S).map(it => [it.id, it.text]), uncertain: draftOrigins.length > 0, q, agentCount: S.state.queue.filter(input => input.source?.kind === 'agent').length, on: operating() });
 }
 // The bottom row of the composer: + and the draft's folder and Agent on the left, then the slot (the model as plain text,
 // or Follow-up while a turn runs with text typed) and the primary button, which keeps its place and changes face.
@@ -524,9 +525,11 @@ function answerActs(b, i) {
   return h('div', 'acts', c, s, at && h('time', '', stampAt(at)));
 }
 function userNode(b, i) {
-  const k = 'u' + i, lines = b.text.split('\n').length, long = lines > 12 || b.text.length > 900, o = isOpen(k);
+  const k = 'u' + i, lines = b.text.split('\n').length, long = lines > 12 || b.text.length > 900, o = isOpen(k), sender = b.source?.kind === 'agent' && b.source.source;
   const more = h('button', { class: 'ib', 'aria-label': 'Message actions', 'aria-haspopup': 'dialog', onclick: () => userActions(b) }, icon('more', 'sm'));
-  const n = h('div', b.kind === 'steering' ? 'u steer' : 'u', b.kind === 'steering' && h('div', 'ulbl', icon('steer', 'xs'), 'Steer'),
+  const n = h('div', { class: 'u' + (b.kind === 'steering' ? ' steer' : ''), 'data-source': b.source?.kind },
+    sender ? h('div', { class: 'ulbl', title: 'Agent ' + sender.agent_id + ' · Session ' + sender.session_id }, 'Agent input · ' + sender.session_id.slice(0, 8))
+      : b.kind === 'steering' && h('div', 'ulbl', icon('steer', 'xs'), 'Steer'),
     h('div', { class: 'bubble' + (long && !o ? ' clip' : '') }, b.text),
     h('div', 'acts', long && h('button', { class: 'more2', 'data-k': k }, o ? 'Show less' : 'Show more'),
       b.at && h('time', '', stampAt(b.at)), more));
@@ -534,10 +537,15 @@ function userNode(b, i) {
   return n;
 }
 function userActions(b) {
+  const sender = b.source?.kind === 'agent' && b.source.source;
   sheet({
-    key: 'uact', cls: 'dialog', title: 'Message', sub: b.at && stampAt(b.at),
-    body: m => h('div', 'list', menuRow(m, 'copy', 'Copy', () => copyText(b.text)), menuRow(m, 'edit', 'Edit in composer', () => fillComposer(b.text)),
-      menuRow(m, 'retry', 'Send again', () => { if (!sending() && operating()) intent(turnStatus().busy ? MC.intents.queue(b.text) : MC.intents.submit(b.text)); }, { disabled: !operating() })),
+    key: 'uact', cls: 'dialog', title: sender ? 'Agent input' : 'Message', sub: b.at && stampAt(b.at),
+    body: m => h('div', '', sender && h('dl', 'kv', h('dt', '', 'Agent'), h('dd', '', sender.agent_id), h('dt', '', 'Session'), h('dd', '', sender.session_id),
+      b.in_reply_to && [h('dt', '', 'In reply to'), h('dd', '', b.in_reply_to)]),
+      h('div', 'list', menuRow(m, 'copy', 'Copy', () => copyText(b.text)),
+        b.source && menuRow(m, 'source', 'Copy source', () => copyText(JSON.stringify(b.source, null, 2))),
+        MC.isUserInput(b) && [menuRow(m, 'edit', 'Edit in composer', () => fillComposer(b.text)),
+          menuRow(m, 'retry', 'Send again', () => { if (!sending() && operating()) intent(turnStatus().busy ? MC.intents.queue(b.text) : MC.intents.submit(b.text)); }, { disabled: !operating() })])),
   });
 }
 function turnClock(i) {

@@ -28,7 +28,7 @@ export class HostApplication {
   }
   notify(fx = {}, event = null) { MC.syncReply(this.S); this.emit(event, { state: true, ...fx }); }
   get online() { return !!this.client?.online; }
-  get operating() { return this.online && !!this.S.state?.can_operate; }
+  get operating() { return this.online && !!this.client.info?.can_operate; }
   requireTarget(target, client = this.client) {
     if (target.host_incarnation && target.host_incarnation !== client.info?.host_incarnation || target.host_id && target.host_id !== client.info?.host_id) throw rejected('The original Host incarnation has ended; reopen this session before acting');
     if (!target.agent_id || !target.session_id) throw rejected('Choose a session first');
@@ -38,6 +38,7 @@ export class HostApplication {
     if (!this.client || this.client.info?.host_id !== client.info.host_id || this.client.info?.host_incarnation !== client.info.host_incarnation) this.compactionFailures.clear();
     this.client = client; this.config = config; this.work.clear(); this.catalog = null; this.sessionStates.clear();
     this.observation = null;
+    if (this.S.state) { this.S.state.can_operate = !!client.info.can_operate; this.notify(); }
     const previous = this.S.state?.session;
     const [host, agents, models, tools] = await Promise.all([client.call('host.info'), this.refreshAgents(client, false), client.call('model.list'), client.call('tool.list')]);
     if (this.client !== client) return;
@@ -284,10 +285,10 @@ export class HostApplication {
   }
   async recover() {
     if (!this.online) return;
-    const client = this.client;
-    const s = this.S.state.session;
-    if (s && (!this.stream || this.stream.ended)) await this.openSession({ ...s, session_id: s.id });
-    if (this.client !== client) return;
+    const client = this.client, observation = this.observation;
+    const s = this.S.state.session, outputFault = [...(observation?.outputs.values() || [])].some(buffer => buffer.fault);
+    if (s && (!this.stream || this.stream.ended || outputFault)) await this.openSession({ ...s, session_id: s.id });
+    if (this.client !== client || observation && observation !== this.observation) return;
     if (this.hostStream?.ended) {
       const stream = await client.subscribe({ scope: { kind: 'host', host_id: this.S.state.host.host_id }, categories: ['state'] }, {
         onBaseline: b => { if (this.client === client) b.initial_states.forEach(e => this.hostEvent(e)); },
@@ -298,8 +299,11 @@ export class HostApplication {
       this.hostStream = stream;
       await this.refreshAgents(client);
     }
-    if (this.client !== client) return;
-    this.S.state.observation_error = null; this.notify();
+    if (this.client !== client || observation && observation !== this.observation) return;
+    if (this.stream?.ended || this.hostStream?.ended) return;
+    const failed = [...(this.observation?.outputs.values() || [])].find(buffer => buffer.fault);
+    this.S.state.observation_error = failed ? 'Output observation failed: ' + faultText(failed.fault) : null;
+    this.notify();
   }
   async readTool(source, obs) {
     const client = this.client;
@@ -318,10 +322,18 @@ export class HostApplication {
           const result = await client.call(s.tool_call_id ? 'toolcall.output.read' : 'turn.output.read', {
             target: sessionTarget(s), ...(s.tool_call_id ? { tool: { turn_id: s.turn_id, tool_call_id: s.tool_call_id } } : { turn_id: s.turn_id, response_index: s.response_index }), request,
           });
-          const previous = buffer.position; buffer.add(result, result.data); obs.dirtyKeys.add(s.tool_call_id ? 'tool:' + s.turn_id + ':' + s.tool_call_id : 'model:' + s.turn_id + ':' + s.response_index);
-          if (buffer.position === previous) throw new Error('Host output read did not advance');
+          if (this.client !== client || obs !== this.observation) return;
+          buffer.add(result, result.data); obs.dirtyKeys.add(s.tool_call_id ? 'tool:' + s.turn_id + ':' + s.tool_call_id : 'model:' + s.turn_id + ':' + s.response_index);
+          // Live deltas can consume this read while it is in flight.
+          if (buffer.position <= request.start) throw new Error('Host output read did not advance');
           this.project();
-        } catch (error) { if (this.client !== client || error.kind === 'connection') return; buffer.fault = error.fault || { message: error.message }; this.project(); break; }
+        } catch (error) {
+          if (this.client !== client || obs !== this.observation || error.kind === 'connection') return;
+          buffer.fault = error.fault || { message: error.message };
+          this.S.state.observation_error = 'Output observation failed: ' + faultText(buffer.fault);
+          obs.dirtyKeys.add(s.tool_call_id ? 'tool:' + s.turn_id + ':' + s.tool_call_id : 'model:' + s.turn_id + ':' + s.response_index);
+          this.project(); break;
+        }
       }
     });
   }
@@ -389,6 +401,8 @@ export class HostApplication {
     if (kind === 'rename_session' || kind === 'update_session') return this.updateSession(target, kind === 'rename_session' ? { title: spec.title || null } : spec.changes, spec.expected_config_revision ?? operation.config_revision, client, operation);
     const ref = this.requireTarget(target), operation_id = newId();
     if (kind === 'unqueue') {
+      const queued = state.session?.id === target.session_id && state.session?.agent_id === target.agent_id ? state.queue?.find(q => q.id === spec.input_id) : null;
+      if ([operation.queuedSource, queued?.source].some(source => source && source.kind !== 'user')) throw rejected('Only user-authored queued inputs can be edited or removed');
       operation.operation = { kind: 'input.remove', operation_id, message_id: spec.input_id };
       const receipt = await client.call('input.remove', { target: ref, operation_id, message_id: spec.input_id });
       return { receipt, input_id: spec.input_id, text: operation.queuedText };
@@ -482,7 +496,7 @@ export class HostApplication {
       const tool = { turn_id: s.turn_id, tool_call_id: spec.tool_call_id };
       const detail = await client.call('toolcall.get', { target: ref, tool });
       const text = detail.data.result?.output.content;
-      if (text != null) { const lines = text.split('\n'); const bytes = new TextEncoder().encode(text), start = spec.offset || 0; return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(start)), next_offset: bytes.length, eof: true, total: lines.length }; }
+      if (text != null) { const lines = text.split('\n'); const bytes = new TextEncoder().encode(text), start = spec.offset || 0; return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(start)), next_offset: bytes.length, eof: true, total: lines.length }; }
       const channels = [...(observation?.outputSources.get(sourceKey(s))?.values() || [])].map(buffer => ({ channel: buffer.channel, end: buffer.end }));
       if (!channels.length) throw rejected('Tool output has no observed byte boundary yet');
       const pieces = [];

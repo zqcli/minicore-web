@@ -73,7 +73,7 @@ export function mergeSessionState(current, incoming) {
 export class SessionObservation {
   constructor(identity) {
     this.identity = source(identity); this.key = sessionKey(identity); this.state = null; this.info = null;
-    this.history = new Map(); this.models = new Map(); this.tools = new Map(); this.turns = new Map(); this.messages = new Map();
+    this.history = new Map(); this.models = new Map(); this.tools = new Map(); this.turns = new Map(); this.messages = new Map(); this.baselineFinished = new Set();
     this.outputs = new Map(); this.outputSources = new Map(); this.liveOrder = new Map(); this.ordinal = 0; this.nextCursor = null; this.upperBound = null; this.historyReady = false;
     this.queue = []; this.blocks = []; this.blockCache = new Map(); this.blockIndex = new Map(); this.structureDirty = true; this.dirtyKeys = new Set(); this.recordCache = new Map();
   }
@@ -89,10 +89,15 @@ export class SessionObservation {
     const value = this.outputs.get(key); value.end = Math.max(value.end, end); return value;
   }
   baseline(result) {
+    const knownTurns = new Set([...this.turns.keys(), ...[...this.models.values(), ...this.tools.values()].map(block => block.turn_id)]);
+    // Only newly discovered, positioned completed Turns belong solely to paged history.
+    for (const event of result.initial_states) if (this.matches(event) && event.kind === 'turn.state' && event.data.state === 'finished' && event.data.history_position != null && !knownTurns.has(event.turn_id)) this.baselineFinished.add(event.turn_id);
     for (const event of result.initial_states) this.event(event);
+    for (const [key, block] of this.models) if (block.streaming && this.turns.get(block.turn_id)?.state === 'finished') this.models.set(key, { ...block, streaming: false });
+    this.structureDirty = true;
     for (const position of result.output_positions) if (this.matches(position)) {
       this.buffer(position, position.channel, position.end).fault = null;
-      if (position.kind === 'model' && !this.models.has(modelKey(position))) { this.models.set(modelKey(position), assistantBlock(position, [], true)); this.stampOrder(modelKey(position)); }
+      if (position.kind === 'model' && !this.models.has(modelKey(position))) { this.models.set(modelKey(position), assistantBlock(position, [], this.turns.get(position.turn_id)?.state !== 'finished')); this.stampOrder(modelKey(position)); }
     }
   }
   historyPage(snapshot, older = false) {
@@ -106,7 +111,7 @@ export class SessionObservation {
   }
   queueSnapshot(snapshot) {
     if (!this.matches(snapshot) || (this.state && snapshot.controller_revision < this.state.controller_revision)) return false;
-    this.queue = [...snapshot.next_step, ...snapshot.next_turn].map(q => ({ id: q.input.message_id, kind: q.queue === 'next-step' ? 'steer' : 'follow', text: q.input.text, order: q.order, input: q.input }));
+    this.queue = [...snapshot.next_step, ...snapshot.next_turn].map(q => ({ id: q.input.message_id, kind: q.queue === 'next-step' ? 'steer' : 'follow', text: q.input.text, source: q.source, order: q.order, input: q.input }));
     return true;
   }
   stampOrder(key) { if (!this.liveOrder.has(key)) { this.liveOrder.set(key, ++this.ordinal); this.structureDirty = true; } this.dirtyKeys.add(key); }
@@ -159,6 +164,7 @@ export class SessionObservation {
     this.tools.set(key, block); this.stampOrder(key); return true;
   }
   outputBlock(key, original) {
+    if (original.type === 'tool' && original.result) return original;
     const native = original.type === 'tool' ? this.tools.get(key) : this.models.get(key);
     let block = native ? { ...original, ...native } : original;
     const matching = [...(this.outputSources.get(sourceKey(block))?.values() || [])];
@@ -196,7 +202,7 @@ export class SessionObservation {
     const add = (key, block) => { used.add(key); list.push([key, block]); return list.length - 1; };
     for (const record of [...this.history.values()].sort((a, b) => a.position - b.position)) {
       const s = { ...this.identity, ...source(record) }, common = { ...s, history_position: record.position, at: time(record.received_at || record.recorded_at) };
-      if (record.kind === 'user') add('history:' + record.position, { ...common, type: 'user', text: record.text, kind: record.mode === 'steer' ? 'steering' : 'message', message_id: record.message_id });
+      if (record.kind === 'user') add('history:' + record.position, { ...common, type: 'user', text: record.text, source: record.source, in_reply_to: record.in_reply_to, kind: record.mode === 'steer' ? 'steering' : 'message', message_id: record.message_id });
       else if (record.kind === 'assistant' || record.kind === 'partial') {
         const response = record.response || record.partial, key = s.turn_id != null && s.response_index != null ? modelKey(s) : 'history:' + record.position;
         let cached = this.recordCache.get(record.position);
@@ -204,7 +210,7 @@ export class SessionObservation {
         add(key, cached.block);
         for (const p of response.content) if (p.type === 'tool_call') {
           const call = p.data, ts = { ...s, tool_call_id: call.tool_call_id }, tk = toolKey(ts);
-          toolAt.set(tk, add(tk, { ...toolBlock(ts, call.name, call.arguments), ...this.tools.get(tk) }));
+          toolAt.set(tk, add(tk, this.outputBlock(tk, { ...toolBlock(ts, call.name, call.arguments), ...this.tools.get(tk) })));
         }
       } else if (record.kind === 'tool_result') {
         const key = toolKey(record), at = toolAt.get(key), block = resultTool(at == null ? toolBlock({ ...s, tool_call_id: record.tool_call_id }, record.name) : list[at][1], record.result);
@@ -217,10 +223,10 @@ export class SessionObservation {
     this.canonicalKeys = new Set(used);
     const live = [...this.models].map(([key, block]) => [key, { ...block }]).concat([...this.tools].map(([key, block]) => [key, { ...block }]));
     for (const [key, block] of live.sort((a, b) => (this.liveOrder.get(a[0]) || 0) - (this.liveOrder.get(b[0]) || 0))) {
-      if (used.has(key)) continue;
+      if (used.has(key) || this.baselineFinished.has(block.turn_id)) continue;
       add(key, this.outputBlock(key, block));
     }
-    for (const [turn_id, turn] of this.turns) if (turn.state === 'finished' && !used.has('end:' + turn_id)) add('end:' + turn_id, { ...source(turn), type: 'turn_end', finished_at: turn.finished_at, outcome: turn.outcome, failure: faultView(turn.fault), saving: turn.persistence });
+    for (const [turn_id, turn] of this.turns) if (turn.state === 'finished' && !this.baselineFinished.has(turn_id) && !used.has('end:' + turn_id)) add('end:' + turn_id, { ...source(turn), type: 'turn_end', finished_at: turn.finished_at, outcome: turn.outcome, failure: faultView(turn.fault), saving: turn.persistence });
     if (this.nextCursor) list.unshift(['earlier', { type: 'earlier', hidden_items: null }]);
     const dirty = [], nextCache = new Map();
     const blocks = list.map(([key, block], index) => {

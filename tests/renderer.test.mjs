@@ -445,7 +445,7 @@ test('the tray preserves queue order with separate kind numbering and carries ea
     { id: 'inp_s', kind: 'steer', text: 's' }, { id: 'inp_a', kind: 'follow', text: 'a' },
     { id: 'inp_b', kind: 'follow', text: 'b' }, { id: 'inp_w', kind: 'steer', text: 'waiting' },
     { id: 'inp_d', kind: 'follow', text: 'd' },
-  ];
+  ].map(input => ({ ...input, source: { kind: 'user' } }));
   const v = plain(MC.queueView(q, false));
   assert.deepEqual(v.items.map(x => [x.kind, x.text, x.n]), [['steer', 's', 1], ['follow', 'a', 1], ['follow', 'b', 2]]);
   assert.deepEqual(v.items.map(x => [x.kind, x.id, x.n]), [['steer', 'inp_s', 1], ['follow', 'inp_a', 1], ['follow', 'inp_b', 2]]);
@@ -457,7 +457,7 @@ test('the tray preserves queue order with separate kind numbering and carries ea
   assert.deepEqual([all.hidden, all.long], [0, true]);
   assert.deepEqual(plain(MC.queueView(q.slice(0, 3), false)), { items: plain(MC.queueView(q.slice(0, 3), true)).items, hidden: 0, long: false });
   assert.deepEqual(plain(MC.queueView([], false)), { items: [], hidden: 0, long: false });
-  const mixed = plain(MC.queueView([{ id: 'x', kind: 'follow', text: 'a' }, { id: 'y', kind: 'steer', text: 'b' }, { id: 'z', kind: 'follow', text: 'c' }], true));
+  const mixed = plain(MC.queueView([{ id: 'x', kind: 'follow', text: 'a' }, { id: 'y', kind: 'steer', text: 'b' }, { id: 'z', kind: 'follow', text: 'c' }].map(input => ({ ...input, source: { kind: 'user' } })), true));
   assert.deepEqual(mixed.items.map(x => [x.kind, x.text, x.n]), [['follow', 'a', 1], ['steer', 'b', 1], ['follow', 'c', 2]]);
   assert.deepEqual(mixed.items.map(x => [x.kind, x.id, x.n]), [['follow', 'x', 1], ['steer', 'y', 1], ['follow', 'z', 2]]);
 });

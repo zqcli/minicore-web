@@ -661,10 +661,11 @@ function composerKey(k, c) {
   if (k.alt && !k.mod) return c.busy && typed ? 'queue' : null;
   return k.mod || (c.enter && !k.shift && !k.alt) ? (c.busy ? 'steer' : 'send') : null;
 }
-// Rows are identified by the input's own id; the ordinal only labels them.
+const isUserInput = input => input?.source?.kind === 'user';
+// Rows are identified by the input's own id; the ordinal only labels user inputs.
 function queueView(queue, all, max = 3) {
   const counts = { steer: 0, follow: 0 };
-  const items = queue.map(q => ({ ...q, n: ++counts[q.kind] }));
+  const items = queue.filter(isUserInput).map(q => ({ ...q, n: ++counts[q.kind] }));
   return { items: all ? items : items.slice(0, max), hidden: all ? 0 : Math.max(0, items.length - max), long: items.length > max };
 }
 
@@ -720,7 +721,10 @@ function exportMd(state, blocks) {
   const s = state.session, out = ['# ' + titled(s.title), '', '`' + s.workspace + '`' + (s.model ? ' · ' + s.model : ''), ''];
   for (const b of blocks) {
     for (const label of projectionLabels(b)) out.push('_' + label + '_', '');
-    if (b.type === 'user') out.push(b.kind === 'steering' ? '**You (steer):** ' + b.text : '## You\n\n' + b.text, '');
+    if (b.type === 'user') {
+      if (b.source?.kind === 'agent') out.push('## Agent input', '', 'Source: `' + JSON.stringify(b.source) + '`', ...(b.in_reply_to ? ['In reply to: `' + b.in_reply_to + '`'] : []), '', fencedText(b.text), '');
+      else out.push(b.kind === 'steering' ? '**You (steer):** ' + b.text : '## You\n\n' + b.text, '');
+    }
     else if (b.type === 'assistant' && b.text) out.push(b.text, '');
     else if (b.type === 'tool') {
       const f = toolInfo(b), text = toolOutput(b);
@@ -752,6 +756,6 @@ export {
   fmtElapsed, fmtTok, fmtNum, groupTools, foldTurns, findBlocks, foldText, toolInfo, toolOutput, boundedPreview, textPageRanges, meaningfulText, parseDiff, diffStats, liveBlock, failureView, turnEnd,
   changesText, compactionText, statusLine, placeholder, allowedText, canStop, primaryKind, primaryTap, TAP_SLOP, approvalKey, approvalTitle, interactionKey, answerPending, validAnswerText, ANSWER_TEXT_BYTES, textAnswer,
   approvalOptions, approvalBody, approvalLine, changeStatus, contextView, projectionLabels, exportMd, slashMenu, parseSlash, atToken,
-  insertMention, pushRecent, literal, composerKey, commandList, queueView, thinkingPreview, splitPath, within, crumbs, tilde, isDrive,
+  insertMention, pushRecent, literal, composerKey, commandList, isUserInput, queueView, thinkingPreview, splitPath, within, crumbs, tilde, isDrive,
   recentWorkspaces, sessionTransitions, noticeEvent, attentionCount,
 };
