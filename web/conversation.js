@@ -1,6 +1,6 @@
 import * as MC from './core.js';
 import { HOST, S, ask, discard, hostNow, intent, newDraftVersion, online, operating, pendingKind, repaint, resend, sending, stampAt, turnStatus, tz, viewed } from './net.js';
-import { compactNow, exportSession, openApprovals, openChanges, openContext, openHelp, openInfo, openModel, openAgent, openNav, openNew, openOutput, openSettings, rename } from './sessions.js';
+import { canResumeSession, compactNow, exportSession, openApprovals, openChanges, openContext, openHelp, openInfo, openModel, openAgent, openNav, openNew, openOutput, openSettings, rename, resumeSession, sessionTarget } from './sessions.js';
 import { $, actions, announce, apple, copyButton, copyText, diffView, findSheet, h, hover, icon, inField, keepFocus, kids, loading, menuRow, notify, part, prefs, reduced, set, share, sheet, showError, spin, toast, topModal, wide } from './ui.js';
 
 // ---- composer ----
@@ -8,14 +8,18 @@ import { $, actions, announce, apple, copyButton, copyText, diffView, findSheet,
 const ALT = apple ? '⌥' : 'Alt+', tips = () => prefs.enter ? 'Enter' : (apple ? '⌘' : 'Ctrl+') + 'Enter';
 // ---- dock: status strip, queue and composer ----
 const ta = $('ta');
-const stripPart = part($('strip'), x => [x.blocked ? icon('warn', 'sm') : spin('sm'), h('b', '', x.label),
+const stripPart = part($('strip'), x => [x.blocked ? icon('warn', 'sm') : x.paused && !x.active ? icon('info', 'sm') : spin('sm'), h('b', '', x.label),
+  x.paused && x.label !== 'Paused' && h('span', '', '· Paused'),
   x.started != null && h('span', 'el', MC.fmtElapsed(hostNow() - x.started)),
-  x.detail && h('span', 'mono', x.detail)]);
+  x.detail && h('span', 'mono', x.detail),
+  x.target && h('button', { class: 'btn sm', 'data-k': 'resume', disabled: !x.canResume, onclick: () => resumeSession(x.target) }, x.pending && spin('sm'), 'Resume session')]);
 function renderStrip() {
-  const s = turnStatus(), blocked = !!s.block_reason, on = blocked || !!(s.busy || s.compacting || s.loading);
+  const s = turnStatus(), blocked = !!s.block_reason, active = !!(s.busy || s.compacting || s.loading), on = blocked || active || !!s.paused;
+  const target = s.paused || blocked ? sessionTarget() : null;
   set($('strip'), 'hidden', !on);
   $('strip').classList.toggle('warn', blocked);
-  if (on) stripPart({ ...MC.statusLine(S.state, S.blocks), blocked, started: blocked ? null : s.started_ms });
+  if (on) stripPart({ ...MC.statusLine(S.state, S.blocks), blocked, active, paused: !!s.paused, target,
+    pending: !!target && pendingKind('resume'), canResume: !!target && canResumeSession(target), started: blocked ? null : s.started_ms });
 }
 // Stop the exact Turn shown when the action is captured.
 export function stop() {
@@ -445,8 +449,8 @@ function toolBody(b, f) {
     !shown && f.kind === 'cmd' && !f.run && h('div', 'hint', 'No output'));
 }
 function toolNode(b) {
-  const k = 't' + b.tool_call_id, f = MC.toolInfo(b), o = isOpen(k, b);
-  const dec = decided.has(b.tool_call_id) && b.state === 'denied' ? 'Denied by this connection' : '';
+  const identity = MC.toolKey(b), k = 't' + encodeURIComponent(identity), f = MC.toolInfo(b), o = isOpen(k, b);
+  const dec = decided.has(identity) && b.state === 'denied' ? 'Denied by this connection' : '';
   return h('div', 'tl', h('button', { class: 'tr' + (f.run ? ' run' : ''), 'data-k': k, 'aria-expanded': String(o) },
     stateIcon(b, f), h('span', 'vb', f.verb), h('span', 'tg', f.target), toolMeta(f), icon('chev', 'xs cv')),
     dec && h('div', 'dec', icon('slash', 'xs'), dec), o && toolBody(b, f));
@@ -745,9 +749,9 @@ jump.addEventListener('click', toLatest);
 export function markDirty(indexes) { for (const i of indexes) dirty.add(i); schedule(); }
 // Record only denials this connection received as accepted from Host.
 const decided = new Set();
-function markDenied(call) {
-  decided.add(call);
-  const i = S.blocks.findIndex(b => b.type === 'tool' && b.tool_call_id === call);
+function markDenied(identity) {
+  decided.add(identity);
+  const i = S.blocks.findIndex(b => b.type === 'tool' && MC.toolKey(b) === identity);
   if (i >= 0) markDirty([i]);
 }
 // Find in the loaded transcript: matches are highlighted in place (CSS highlights), folds holding one open.
@@ -784,7 +788,7 @@ function runFind() {
     const open = key => { if (!isOpen(key, b)) dirty.add(i); opened.set(key, true); };
     if (r && r.fold) open(r.fold.key);
     if (r && r.group) open(r.group.key);
-    if (b.type === 'tool' && !b.detail.toLowerCase().includes(q)) open('t' + b.tool_call_id);
+    if (b.type === 'tool' && !b.detail.toLowerCase().includes(q)) open('t' + encodeURIComponent(MC.toolKey(b)));
   }
   flush();
   if (q) {
@@ -824,8 +828,11 @@ export function syncApproval() {
   const key = MC.interactionKey(S.state);
   if (key !== apprId) {
     apprId = key; apprAt = Date.now();
-    const t = a.kind === 'approval' && S.blocks.find(b => b.type === 'tool' && b.tool_call_id === a.tool_call_id);
-    reply.call = t ? t.tool_call_id : null;
+    reply.call = a.kind === 'approval' && a.tool_call_id ? MC.toolKey({
+      host_id: S.state.host.host_id, host_incarnation: S.state.host.host_incarnation,
+      agent_id: S.state.session.agent_id, session_id: S.state.session.id,
+      turn_id: a.turn_id, tool_call_id: a.tool_call_id,
+    }) : null;
     announce(a.kind === 'approval' ? 'Approval needed' : 'Question: ' + (a.prompt || ''));
     notify(a.kind === 'approval' ? 'Approval needed: ' + MC.approvalLine(a) : a.prompt || 'A question is waiting', S.sid);
     if (!m) openApproval();

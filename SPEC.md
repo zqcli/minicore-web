@@ -1,6 +1,6 @@
 # MiniCore Web specification
 
-Design baseline: **0.1.2, 2026-11-25**. This document specifies the independent
+Design baseline: **0.1.3, 2026-11-26**. This document specifies the independent
 browser client. The matching backend is **MiniCore Host 0.12.11 / SPEC 4.11.6**,
 fixed source `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`.
 
@@ -67,6 +67,23 @@ fixed source `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`.
   identity remains accessible and Copy session id retains the full native ID.
   Equal titles, title changes and reordered rows never change operation targets.
 
+### Paused scheduling and model retries
+
+- A failed Turn may leave scheduling paused; preparation/history faults may
+  instead block a Session while scheduling remains auto. Keep either fact visible
+  even without active work, and offer an explicit **Resume session** action in
+  the status strip and Session menus. It targets the captured native Session, respects operation
+  rights and pending actions, and sends one `session.resume` request. Sending a
+  new message, navigation or reconnect never implicitly resumes scheduling.
+- A resume receipt reports acceptance and actual scheduling/blocking facts, not
+  proof of a running Turn. Refresh native observations; retain hard blockers and
+  paused/loading states until Host actually changes them. Do not synthesize auto
+  scheduling or resend queued messages.
+- Project `model_retry` only from the current running Turn and Load. Show native
+  waiting/requesting and attempt/max_attempts (including the first attempt).
+  Clear it with native state; cancellation, compaction and interaction status
+  take precedence. Do not create frontend retry timers or business retries.
+
 ## 4. Manual compaction
 
 - An accepted `session.compact` receipt is not a successful completion.
@@ -118,12 +135,24 @@ fixed source `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`.
   original text, including its final newline. Loading the remaining native
   output rebuilds these local display pages without changing native UTF-8 offsets.
 
+### Native tool identity
+
+- ToolCallId is scoped to its Turn, not globally unique. Tool expansion, grouped
+  reads, search opening and accepted-denial decoration use the original Host,
+  incarnation, Agent, Session, Turn and ToolCall identities. An approval lookup
+  must match its original Turn/Load, never the first tool with the same bare ID.
+- Full-output reads require an unambiguous captured source. Cross-Session or
+  ambiguous bare-ID requests fail locally rather than selecting an older tool.
+
 ### Native input provenance
 
 - Retain native `MessageSource` on queued and bound messages. Only `user`
   inputs enter the editable/removable steer and follow-up tray. Agent-authored
   inputs remain Host-owned facts, counted separately without exposing internal
   result JSON as a user draft. Do not infer provenance from JSON text.
+- Agent-authored inputs never reset or split a user work fold, whether bound
+  as steer or follow-up. They remain visible with exact text/source; only real
+  user instructions split runs.
 - Agent-authored history is labelled as Agent input/result, not "You", in live
   views, reopen, search and export. Keep its exact text and native source identity
   accessible; do not synthesize a delivery outcome or execute its JSON.
@@ -171,6 +200,8 @@ The cache version changes with the Web release. Closing a tab does not stop Host
 | Output recovery | UTF-8 overlap during deferred reads does not become a permanent fault; old results do not refresh a new view; explicit snapshot recovery retries reads only; real stalls stay visible. |
 | History rebuild | Buffered tool output survives structural rebuilds; canonical results win; positioned completed baseline Turns outside a 120-record window page into native order rather than the live tail. |
 | Reconnect permission | Current native operation grant, not the previous rendered grant, guards writes during delayed initialization. |
+| Native controls | Failure-paused and auto-scheduling blocked Sessions queue without executing, then an explicit original-target resume rechecks repaired dependencies and consumes once; read-only/hard blockers remain honest; current-Turn retry progress appears and clears. |
+| Tool identity | Repeated ToolCallId in distinct Turns retains independent expansion, search opening, approval lookup and denial decoration; output reads reject ambiguous or mismatched sources. |
 | Existing contracts | Static build, unit regressions, real Host WSS owners, storage/local tools, approvals, queues, cancellation, configuration, history, read-only/recovery and static-only PWA caching. |
 
 Use controllable model/tool boundaries only where explicitly labelled. Prefer

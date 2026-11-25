@@ -309,3 +309,170 @@ test('a rejected mutation keeps the actual submitted operation identifier and is
   assert.equal(calls.length, 1); assert.equal(calls[0].method, 'session.update');
   assert.deepEqual(operation.operation, { kind: 'session.update', operation_id: calls[0].params.operation_id });
 });
+
+test('resume keeps the captured target across navigation and reports a still-paused receipt without inventing success', async () => {
+  const pending = Promise.withResolvers(), blocked = { message: 'Resolve the storage fault', resolution: 'Repair history first' };
+  const { app, store, calls, notices } = setup(async (method, params) => {
+    if (method === 'session.resume') return pending.promise;
+    assert.equal(method, 'session.state');
+    assert.deepEqual(params.target, { agent_id: 'agent', session_id: 'a' });
+    return { ...identity, data: state({ controller_revision: 11, runner_revision: 21, scheduling: 'paused', pause_reasons: ['execution_failure'], block_reason: blocked }) };
+  });
+  foreground(app, store);
+  app.hostEvent(event({ scheduling: 'paused', pause_reasons: ['execution_failure'] }));
+  const operation = { spec: { kind: 'resume' }, target: { ...identity } }, running = app.execute(operation);
+  assert.equal(calls[0].method, 'session.resume');
+  assert.deepEqual(calls[0].params.target, { agent_id: 'agent', session_id: 'a' });
+  assert.deepEqual(operation.operation, { kind: 'session.resume', operation_id: calls[0].params.operation_id });
+  app.newDraft('/other', 'agent'); foreground(app, store, { ...identity, session_id: 'b' });
+  const receipt = { ...identity, kind: 'session.resume', operation_id: operation.operation.operation_id,
+    result: { scheduling: 'paused', pause_reasons: ['execution_failure'], block_reason: blocked, residency: 'loaded', load_id: 'load', controller_revision: 11 } };
+  pending.resolve(receipt);
+  const actual = await running;
+  assert.equal(actual.receipt, receipt); assert.equal(actual.receipt.result.scheduling, 'paused');
+  assert.equal(store.state.session.id, 'b'); assert.equal(store.state.sessions.find(row => row.id === 'a').state.scheduling, 'paused');
+  assert.deepEqual(store.state.sessions.find(row => row.id === 'a').state.block_reason, blocked);
+  assert.equal(notices.length, 0); assert.equal(calls.filter(call => call.method === 'session.resume').length, 1);
+});
+
+test('a resume receipt cannot clear paused state until a real Session observation arrives', async () => {
+  const read = Promise.withResolvers();
+  const { app, store, calls } = setup(async (method, params) => {
+    if (method === 'session.resume') return { ...identity, kind: method, operation_id: params.operation_id, result: { scheduling: 'auto' } };
+    assert.equal(method, 'session.state'); return read.promise;
+  });
+  foreground(app, store); app.hostEvent(event({ scheduling: 'paused', pause_reasons: ['execution_failure'] }));
+  const operation = { spec: { kind: 'resume' }, target: identity }, running = app.execute(operation);
+  await tick();
+  assert.equal(store.state.status.paused, true, 'the receipt is not projected as an observed Session transition');
+  read.resolve({ ...identity, data: state({ controller_revision: 11, runner_revision: 21, scheduling: 'auto', pause_reasons: [] }) });
+  const result = await running;
+  assert.equal(result.receipt.result.scheduling, 'auto'); assert.equal(store.state.status.paused, false);
+  assert.equal(calls.filter(call => call.method === 'session.resume').length, 1);
+});
+
+test('resume preserves the original receipt and target when its follow-up observation fails', async () => {
+  const fault = { type: 'SESSION_HISTORY_LOAD_FAILED', code: 3302, message: 'Cannot read the state\n完整原因' };
+  const { app, calls, notices } = setup(async (method, params) => {
+    if (method === 'session.resume') return { ...identity, kind: method, operation_id: params.operation_id, result: { scheduling: 'paused' } };
+    assert.equal(method, 'session.state'); throw new HostError('business', fault.message, { fault });
+  });
+  const operation = { spec: { kind: 'resume' }, target: identity }, result = await app.execute(operation);
+  assert.equal(result.receipt.result.scheduling, 'paused'); assert.equal(operation.receipt, result.receipt);
+  assert.equal(notices.length, 1); assert.deepEqual(notices[0].target, identity); assert.deepEqual(notices[0].operation, operation.operation);
+  assert.deepEqual(notices[0].fault, fault); assert.match(notices[0].text, /returned a receipt/);
+  assert.equal(calls.filter(call => call.method === 'session.resume').length, 1);
+});
+
+test('resume never installs a follow-up state returned for a different Session', async () => {
+  const { app, store, notices, calls } = setup(async (method, params) => {
+    if (method === 'session.resume') return { ...identity, kind: method, operation_id: params.operation_id, result: { scheduling: 'paused' } };
+    assert.equal(method, 'session.state');
+    return { ...identity, session_id: 'b', data: state({ controller_revision: 12, scheduling: 'auto' }) };
+  });
+  foreground(app, store); app.hostEvent(event({ scheduling: 'paused', pause_reasons: ['execution_failure'] }));
+  const operation = { spec: { kind: 'resume' }, target: identity }, result = await app.execute(operation);
+  assert.equal(result.receipt.result.scheduling, 'paused'); assert.equal(store.state.status.paused, true);
+  assert.equal(notices.length, 1); assert.deepEqual(notices[0].target, identity); assert.deepEqual(notices[0].operation, operation.operation);
+  assert.match(notices[0].text, /different source/i);
+  assert.equal(calls.filter(call => call.method === 'session.resume').length, 1);
+});
+
+test('resume rejects a failed, read-only, offline or stale-host operation without retrying', async () => {
+  const fault = { type: 'SESSION_HISTORY_LOAD_FAILED', code: 3302, message: 'Repair the history before resuming' };
+  const { app, client, calls } = setup(async () => { throw new HostError('business', fault.message, { fault }); });
+  const op = () => ({ spec: { kind: 'resume' }, target: identity });
+  const first = op(); await assert.rejects(app.execute(first), error => error.fault === fault);
+  assert.deepEqual(first.operation, { kind: 'session.resume', operation_id: calls[0].params.operation_id });
+  assert.equal(calls.length, 1);
+  client.info.can_operate = false; await assert.rejects(app.execute(op()), /read-only/);
+  client.info.can_operate = true; client.online = false; await assert.rejects(app.execute(op()), /Not connected/);
+  client.online = true;
+  await assert.rejects(app.execute({ spec: { kind: 'resume' }, target: { ...identity, host_incarnation: 'old' } }), /original Host incarnation/i);
+  assert.equal(calls.length, 1);
+});
+
+test('application projects and clears retry progress from the active native Turn', () => {
+  const { app, store } = setup(() => { throw new Error('Unexpected RPC'); });
+  foreground(app, store);
+  app.hostEvent(event({ controller_revision: 11, runner_revision: 21, active_turn_id: 'turn-a' }));
+  const retry = { phase: 'waiting', attempt: 2, max_attempts: 2, response_index: 0, fault: { message: 'Overloaded' } };
+  const turn = (patch = {}) => ({ ...identity, load_id: 'load', turn_id: 'turn-a', kind: 'turn.state',
+    data: { runner_revision: 1, state: 'running', phase: 'model', model_retry: retry, ...patch } });
+  app.event(turn());
+  assert.equal(store.state.status.label, 'Waiting to retry · 2/2'); assert.equal(store.state.status.model_retry, retry);
+  app.event(turn({ runner_revision: 2, model_retry: { ...retry, phase: 'requesting' } }));
+  assert.equal(store.state.status.label, 'Retrying model · 2/2');
+  app.event(turn({ runner_revision: 3, model_retry: null }));
+  assert.equal(store.state.status.label, 'Working'); assert.equal(store.state.status.model_retry, null);
+});
+
+test('tool output requires a unique native source when the ToolCallId is reused', async () => {
+  const { app, store, calls } = setup(async () => { throw new Error('Ambiguous output must not be queried'); });
+  const first = { ...identity, type: 'tool', turn_id: 'turn-one', load_id: 'load', tool_call_id: 'reused' };
+  const second = { ...first, turn_id: 'turn-two' };
+  store.blocks = [first, second];
+  await assert.rejects(app.query({ kind: 'tool_output', tool_call_id: 'reused' }, identity), /ambiguous/i);
+  assert.deepEqual(calls, []);
+});
+
+test('tool output refuses explicitly mismatched or incomplete native source identities before querying', async () => {
+  const { app, calls } = setup(async () => { throw new Error('Mismatched output must not be queried'); });
+  const tool = { ...identity, turn_id: 'turn-one', load_id: 'load', tool_call_id: 'call' };
+  const mismatches = [
+    { ...tool, agent_id: 'other-agent' }, { ...tool, session_id: 'b' }, { ...tool, tool_call_id: 'other' },
+    { ...tool, host_id: 'other-host' }, { ...tool, host_incarnation: 'old' }, { ...tool, host_id: undefined }, { ...tool, turn_id: undefined },
+  ];
+  for (const source of mismatches) await assert.rejects(app.query({ kind: 'tool_output', tool_call_id: 'call', source }, identity));
+  assert.deepEqual(calls, []);
+});
+
+test('an explicit tool output source selects its original Turn even when the ToolCallId is reused', async () => {
+  const first = { ...identity, type: 'tool', turn_id: 'turn-one', load_id: 'load', tool_call_id: 'reused' };
+  const second = { ...first, turn_id: 'turn-two' }, content = 'Exact original Turn output';
+  const { app, store, calls } = setup(async (method, params) => {
+    assert.equal(method, 'toolcall.get');
+    return { ...second, data: { result: { outcome: 'success', output: { content } } } };
+  });
+  store.blocks = [first, second];
+  const result = await app.query({ kind: 'tool_output', tool_call_id: 'reused', source: second }, identity);
+  assert.equal(result.text, content); assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].params, { target: { agent_id: 'agent', session_id: 'a' }, tool: { turn_id: 'turn-two', tool_call_id: 'reused' } });
+});
+
+test('a unique matching tool source can be read without guessing another target or Turn', async () => {
+  const tool = { ...identity, type: 'tool', turn_id: 'turn-one', load_id: 'load', tool_call_id: 'call' };
+  const { app, store, calls } = setup(async () => ({ ...tool, data: { result: { outcome: 'success', output: { content: 'original' } } } }));
+  store.blocks = [{ ...tool, session_id: 'b', turn_id: 'unrelated' }, tool];
+  assert.equal((await app.query({ kind: 'tool_output', tool_call_id: 'call' }, identity)).text, 'original');
+  assert.deepEqual(calls[0].params.tool, { turn_id: 'turn-one', tool_call_id: 'call' });
+});
+
+test('tool output rejects a returned detail from a different native source', async () => {
+  const tool = { ...identity, type: 'tool', turn_id: 'turn-one', load_id: 'load', tool_call_id: 'call' };
+  const { app, calls } = setup(async () => ({ ...tool, turn_id: 'wrong-turn', data: { result: { outcome: 'success', output: { content: 'wrong' } } } }));
+  await assert.rejects(app.query({ kind: 'tool_output', tool_call_id: 'call', source: tool }, identity), /different source/i);
+  assert.equal(calls.length, 1); assert.equal(calls[0].method, 'toolcall.get');
+});
+
+
+test('canonical tool history without a Load retains exact native identity for full output reads', async () => {
+  const content = 'Canonical output without transient Load metadata 中🙂';
+  const { app, calls } = setup(async () => ({ ...identity, turn_id: 'saved-turn', load_id: 'retained-load', tool_call_id: 'saved-call',
+    data: { result: { outcome: 'success', output: { content } } } }));
+  const view = new SessionObservation(identity);
+  view.historyPage({ ...identity, data: { items: [{ kind: 'tool_result', position: 1, turn_id: 'saved-turn', tool_call_id: 'saved-call', name: 'read',
+    result: { outcome: 'success', output: { content } } }], upper_bound: 2, next_cursor: null } });
+  const source = view.render().blocks[0];
+  assert.equal(source.load_id, undefined);
+  const result = await app.query(MC.queries.toolOutput(source.tool_call_id, 0, source), identity);
+  assert.equal(result.text, content);
+  assert.deepEqual(calls[0].params.tool, { turn_id: source.turn_id, tool_call_id: source.tool_call_id });
+});
+
+test('a live tool output read rejects a different Load even with otherwise identical ownership', async () => {
+  const source = { ...identity, turn_id: 'turn', load_id: 'original-load', tool_call_id: 'call' };
+  const { app, calls } = setup(async () => ({ ...source, load_id: 'different-load', data: { result: { output: { content: 'wrong live data' } } } }));
+  await assert.rejects(app.query(MC.queries.toolOutput('call', 0, source), identity), /different source/i);
+  assert.equal(calls.length, 1);
+});

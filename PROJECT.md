@@ -1,5 +1,97 @@
 # MiniCore Web
 
+## 0.1.3 native controls and identity adaptation — verified local delivery
+
+- 2026-11-26: inspect Web `dev` at local `59d461b`, including its existing
+  unpushed 0.1.2 adaptation. Remote Web `dev` remains `d4ae0bf`; remote Host
+  `dev` remains `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb` (0.12.11 /
+  SPEC 4.11.6), and remote TUI `dev` is `7d1a70a`. Preserve all adjacent
+  uncommitted Host/TUI changes; their 0.12.14 working-tree version changes are
+  not a released backend or a new immutable pin.
+- Read the native ownership, retry, scheduling and delegation contracts. Keep
+  the browser's existing layout and controls rather than transplanting terminal
+  run groups. Do not guess a new output attempt from byte-zero replay.
+- Confirmed scope: explicit failure-pause recovery through `session.resume`,
+  current-Turn native retry progress, complete tool identity in presentation and
+  output reads, and Agent-origin inputs that do not split user work folds.
+  Native delegation lifecycle cards remain a separate presentation enhancement;
+  no child lifecycle is inferred from successful startup tool execution.
+- Two independent sessions requested with `cus-resp/gpt-6.1-terra`, `max`
+  reasoning audit Host contracts and TUI behavior, then implement disjoint
+  state/action and browser UI paths. These are requested tool settings, not
+  independent runtime attestation. The coordinator owns specification, pure
+  helpers, real-Host/browser regression coverage and combined verification.
+- Baseline checks completed against the clean ignored `.cache/host` checkout
+  at the fixed Host revision: 39 module/import checks, 145 unit/UI cases, 10
+  real TLS/WSS integration tests and 8 desktop/mobile Chromium scenarios pass.
+  Model replies are explicitly controlled; Host owners and tools are real.
+- Implementation adds explicit original-target recovery for both paused and
+  blocked Sessions, native retry phase/budget projection, complete tool UI/read
+  identity, and Agent-result fold boundaries. About/package/static-cache metadata
+  is 0.1.3; Host remains pinned to the same stable source.
+- Red/green checks first expose both Agent message modes resetting/splitting a
+  work fold, missing native retry projection and missing pause controls. Real
+  Host verifies permanent failure leaves queued input unconsumed until explicit
+  resume, including an action captured before navigation away.
+- Cross-review finds a second recoverable case: preparation/history can block
+  a Session while scheduling remains auto. Extend the same explicit control
+  rather than inventing a new lifecycle. Unit checks fail before this fix; real
+  WSS and Chromium verify a missing fixture workspace, accepted/unbound queued
+  input, restored workspace and exactly one explicit resume/model execution.
+  The second cross-review finds no substantive state/action/source regression;
+  canonical history without Load and mismatched live Load receive durable tests.
+- The first combined browser run exposes an old hard-coded `tlarge-preview`
+  selector after tool identities become fully scoped. Update this directly
+  affected locator to the actual tool row, preserving every bounded-preview,
+  complete-paging and exact-copy assertion. Early new browser tests also correct
+  the actual Run command accessible name, mobile unmounted navigation lookup
+  and animation-frame completion waits; none of those fixture corrections
+  weaken content or control assertions.
+- One concurrent final integration run catches an observation synchronization
+  assumption: a failure pause can precede clearing the active Turn, and separate
+  subscriptions need not deliver their frames together. Gate the assertion on
+  actual idle-pause native state and the application's own projected status,
+  not a sleep. Also supply the newly imported pending action helper to the
+  pre-existing menu DOM double. Full applicable suites pass after these fixes.
+
+### Final combined validation
+
+Node 24.15.0 / npm 11.12.1. The ignored `.cache/host` checkout is clean at
+`6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`; its actual executable is used
+below. All finite commands complete. Model SSE replies/errors are controlled;
+Host owners, authenticated TLS/WSS, local filesystem/tools and browser events
+are real. Fixtures close their own processes and remove temporary data.
+
+| Command | Actual result |
+| --- | --- |
+| `npm ci` | Clean lockfile installation; zero vulnerabilities. |
+| `npm run check` | 42 JavaScript modules and relative imports pass. |
+| `npm test` | 177 pass; 0 fail, skipped or cancelled. |
+| `npm run build` | Static `dist/` built for Web 0.1.3. |
+| `npm audit` | Zero vulnerabilities. |
+| `MINICORE_HOST_BIN="$PWD/.cache/host/target/debug/minicore-host" npm run test:integration` | 12 real TLS/WSS tests pass; 0 fail, skipped or cancelled. |
+| `MINICORE_HOST_BIN="$PWD/.cache/host/target/debug/minicore-host" npm run test:browser` | 12 Chromium scenarios pass; 0 fail, skipped or cancelled. |
+| `git diff --check` | Passes. |
+
+- New browser evidence includes `native-retry-waiting-{desktop,mobile}.png`,
+  `native-session-paused-{desktop,mobile}.png`,
+  `native-reused-tool-identity-desktop.png` and
+  `native-auto-scheduling-blocked-desktop.png` under ignored `test-results/`.
+  They accompany actual control/content assertions, not a claim of independent
+  pixel-by-pixel visual review.
+- New pure checks cover user/Agent fold boundaries, selector-safe scoped keys,
+  search and accepted-denial attribution, captured menu actions, read-only/
+  pending/closed/stale-host guards, native retry baselines and clearing, and
+  ambiguous/mismatched/canonical output sources. Synthetic stale-Load tests are
+  client contract checks, not claims that stable Host emits those interleavings.
+- Browser fixtures serve `web/`; the separate static build succeeds. This run
+  does not certify production deployment, offline/subdirectory PWA operation,
+  physical Safari/IME, a live external model provider, or every storage failure.
+- Only Web files are changed and locally committed. No push, tag, release,
+  production restart, external write or existing data-root mutation is included;
+  adjacent Host/TUI changes and the earlier unpushed Web commits are preserved.
+
+
 ## 0.1.2 Host adaptation — verified local delivery
 
 - 2026-11-25: clone Web `dev` at `d4ae0bff62c1f3ef2692f962ad5705eafc36f7c2`

@@ -423,6 +423,18 @@ export class HostApplication {
       operation.operation = { kind: 'session.compact', operation_id };
       return { receipt: await client.call('session.compact', { target: ref, operation_id }) };
     }
+    if (kind === 'resume') {
+      operation.operation = { kind: 'session.resume', operation_id };
+      const original = { ...client.info, ...target, ...ref };
+      const receipt = operation.receipt = await client.call('session.resume', { target: ref, operation_id });
+      await this.observeAfter(async () => {
+        const snapshot = await client.call('session.state', { target: ref });
+        if (this.client !== client) return;
+        if (sessionKey(snapshot) !== sessionKey(original)) throw new HostError('protocol', 'Session state came from a different source');
+        this.hostEvent({ ...snapshot, kind: 'session.state' });
+      }, client, { target: nativeTarget(original), operation: operation.operation });
+      return { receipt };
+    }
     if (kind === 'delete_session') {
       operation.operation = { kind: 'session.delete', operation_id };
       const receipt = await client.call('session.delete', { target: ref, operation_id, close: true });
@@ -490,11 +502,19 @@ export class HostApplication {
       return { ...latest, lines, truncated: !latest.complete, added: lines.filter(l => l[0] === '+' && !l.startsWith('+++')).length, removed: lines.filter(l => l[0] === '-' && !l.startsWith('---')).length };
     }
     if (spec.kind === 'tool_output') {
-      const s = spec.source || this.S.blocks.find(b => b.tool_call_id === spec.tool_call_id && b.session_id === ref.session_id);
-      if (!s?.turn_id) throw rejected('The original tool source is unavailable');
-      this.checkHost(s);
-      const tool = { turn_id: s.turn_id, tool_call_id: spec.tool_call_id };
+      const host = { host_id: client.info?.host_id, host_incarnation: client.info?.host_incarnation }, tool_call_id = spec.tool_call_id;
+      const matches = s => !!s?.turn_id && !!tool_call_id && s.tool_call_id === tool_call_id && s.agent_id === ref.agent_id && s.session_id === ref.session_id &&
+        !!host.host_id && !!host.host_incarnation && s.host_id === host.host_id && s.host_incarnation === host.host_incarnation;
+      let selected = spec.source;
+      if (!selected) {
+        const candidates = this.S.blocks.filter(block => block.type === 'tool' && matches(block));
+        if (candidates.length > 1) throw rejected('Tool output source is ambiguous; choose the original tool call');
+        [selected] = candidates;
+      }
+      if (!matches(selected)) throw rejected('The original tool source is unavailable or does not match the target');
+      const s = { ...selected }, tool = { turn_id: s.turn_id, tool_call_id };
       const detail = await client.call('toolcall.get', { target: ref, tool });
+      if (!matches(detail) || detail.turn_id !== s.turn_id || s.load_id != null && detail.load_id !== s.load_id) throw rejected('Tool output came from a different source');
       const text = detail.data.result?.output.content;
       if (text != null) { const lines = text.split('\n'); const bytes = new TextEncoder().encode(text), start = spec.offset || 0; return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes.subarray(start)), next_offset: bytes.length, eof: true, total: lines.length }; }
       const channels = [...(observation?.outputSources.get(sourceKey(s))?.values() || [])].map(buffer => ({ channel: buffer.channel, end: buffer.end }));

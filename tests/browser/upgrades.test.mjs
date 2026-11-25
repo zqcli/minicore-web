@@ -206,10 +206,10 @@ test('large native tool result has a bounded preview with complete explicit Open
     const nativeTool = afterTool.body.messages.find(m => m.role === 'tool' && m.content.includes(original));
     assert.ok(nativeTool, 'actual tool body reaches Host/model in full');
     afterTool.finish('Large output preserved.'); await idle(page);
-    const row = page.locator('[data-k="tlarge-preview"]');
+    const row = page.locator('#blocks .tr:not(.fold)').filter({ hasText: 'large-output.txt' });
     if (!await row.isVisible()) await page.locator('#blocks .fold[aria-expanded="false"]').click();
     await row.click();
-    const tool = page.locator('.tl').filter({ has: page.locator('[data-k="tlarge-preview"]') });
+    const tool = row.locator('..');
     const preview = tool.locator('pre.out');
     assert.ok((await preview.textContent()).length <= 4096, 'card DOM contains a bounded display copy');
     assert.ok((await tool.innerText()).toLowerCase().includes('truncat'));

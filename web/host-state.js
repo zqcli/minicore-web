@@ -22,9 +22,13 @@ export function sessionView(info, state, agent) {
 export function statusView(data = {}, turn) {
   const compact = data.compaction && data.compaction.state?.phase !== 'finished';
   const pending = data.pending_interactions || [], busy = !!data.active_turn_id;
-  const label = data.block_reason?.message || (pending.length ? 'Needs your answer' : compact ? 'Compacting context' : data.preparing ? 'Preparing' : turn?.phase === 'tools' ? 'Using tools' : busy ? 'Working' : data.scheduling === 'paused' ? 'Paused' : 'Ready');
-  return { busy, compacting: !!compact, loading: data.residency === 'loading', interrupting: turn?.state === 'cancelling', label,
+  const current = busy && data.load_id && turn?.turn_id === data.active_turn_id && turn.load_id === data.load_id ? turn : null;
+  const retry = current?.state === 'running' && current.phase === 'model' && ['waiting', 'requesting'].includes(current.model_retry?.phase) ? current.model_retry : null;
+  const retryLabel = retry && (retry.phase === 'waiting' ? 'Waiting to retry · ' : 'Retrying model · ') + retry.attempt + '/' + retry.max_attempts;
+  const label = data.block_reason?.message || (pending.length ? 'Needs your answer' : compact ? 'Compacting context' : data.preparing ? 'Preparing' : retryLabel || (current?.phase === 'tools' ? 'Using tools' : busy ? 'Working' : data.scheduling === 'paused' ? 'Paused' : 'Ready'));
+  return { busy, compacting: !!compact, loading: data.residency === 'loading', interrupting: current?.state === 'cancelling', label,
     kind: pending.length ? 'approval' : compact ? 'compacting' : busy ? 'running' : 'idle', block_reason: data.block_reason,
+    paused: data.scheduling === 'paused', pause_reasons: data.pause_reasons || [], model_retry: retry,
     turn_id: data.active_turn_id, operation_id: data.compaction?.source?.kind === 'manual' ? data.compaction.source.operation_id : null,
     started_ms: null, ...(['closing', 'closed'].includes(data.lifecycle) && { label: data.lifecycle }) };
 }
@@ -122,7 +126,8 @@ export class SessionObservation {
     if (event.kind === 'session.state' || event.kind === 'session.closed') return this.stateSnapshot(event);
     if (event.kind === 'turn.state' || event.kind === 'turn.finished') {
       const old = this.turns.get(event.turn_id);
-      if (!old || old.load_id !== event.load_id || d.runner_revision >= old.runner_revision) this.turns.set(event.turn_id, { ...s, ...d });
+      const staleActiveLoad = old && this.state?.active_turn_id === event.turn_id && old.load_id === this.state.load_id && event.load_id !== this.state.load_id;
+      if (!staleActiveLoad && (!old || old.load_id !== event.load_id || d.runner_revision >= old.runner_revision)) this.turns.set(event.turn_id, { ...s, ...d });
       if (event.kind === 'turn.finished') {
         if (d.history_position != null) this.history.set(d.history_position, { ...d, kind: 'turn_finished', position: d.history_position, turn_id: event.turn_id });
         this.stampOrder('end:' + event.turn_id);
@@ -143,7 +148,7 @@ export class SessionObservation {
       this.tools.set(key, { ...toolBlock(s, d.name, d.arguments), ...old, ...s, input: toolBlock(s, d.name, d.arguments).input, detail: toolBlock(s, d.name, d.arguments).detail, state: old?.state || 'running' }); this.stampOrder(key);
     } else if (event.kind === 'toolcall.state') {
       const key = toolKey(s), old = this.tools.get(key);
-      if (!old || old.load_id !== s.load_id || d.runner_revision >= (old.runner_revision ?? -1)) this.tools.set(key, { ...toolBlock(s, d.name), ...old, ...s, runner_revision: d.runner_revision, response_index: d.response_index, state: d.state === 'finished' ? (d.outcome === 'success' ? 'completed' : d.outcome || 'finished') : d.state, progress: d.progress });
+      if (!old || old.load_id !== s.load_id || d.runner_revision >= (old.runner_revision ?? -1)) this.tools.set(key, { ...toolBlock(s, d.name), ...old, ...s, runner_revision: d.runner_revision, response_index: d.response_index, state: d.state === 'finished' ? (['success', 'input_provided'].includes(d.outcome) ? 'completed' : d.outcome || 'finished') : d.state, progress: d.progress });
       this.stampOrder(key);
     } else if (event.kind === 'toolcall.output.delta') {
       this.buffer(s, d.channel).add(s, d); this.stampOrder(toolKey(s));

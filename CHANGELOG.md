@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.3 — Unreleased
+
+- Expose paused scheduling after a failed Turn with an explicit original-Session
+  Resume action in the status strip and Session menus. Also expose recovery for
+  preparation/history blockers with auto scheduling. Read actual Host state
+  after acceptance; never resume implicitly or resend queued input.
+- Show the active native model retry phase and attempt budget, clearing stale
+  Turn/Load state without adding frontend execution retries.
+- Scope tool expansion, grouped-read keys, search opening and accepted-denial
+  markers to complete native ownership and Turn identity. Reject ambiguous or
+  mismatched full-output sources instead of selecting a reused bare ToolCallId.
+- Keep Agent-origin messages visible and exact without treating them as user
+  instructions that reset or split work folds. Preserve real user-steer grouping.
+- Normalize answered-tool completion consistently and retain the fixed Host
+  0.12.11 / SPEC 4.11.6 baseline. Advance static cache metadata to 0.1.3.
+
 ## 0.1.2 — 2026-11-25
 
 - Validate against fixed MiniCore Host 0.12.11 / SPEC 4.11.6 at revision

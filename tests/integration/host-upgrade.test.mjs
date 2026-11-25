@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { join } from 'node:path';
+import { mkdir, rmdir } from 'node:fs/promises';
 import * as MC from '../../web/core.js';
 import { newId } from '../../web/host.js';
 import { HostApplication } from '../../web/host-app.js';
@@ -74,7 +75,8 @@ test('Host retries a transient 503 within the same response without replaying We
   agent.config.session_defaults.execution.model_retry_attempts = 2;
   agent.config.session_defaults.execution.model_retry_base_delay_ms = 100;
   const f = await sessionFixture(t, { agent });
-  const store = MC.createStore(), app = new HostApplication(store, () => {});
+  const store = MC.createStore(), statuses = [];
+  const app = new HostApplication(store, () => statuses.push(structuredClone(store.state?.status)));
   await app.initialize(f.connection, { initial_agent: agent, templates: [] });
   const text = 'Recover this request after a temporary provider outage';
   const operation = MC.intent(store, MC.intents.submit(text));
@@ -119,6 +121,14 @@ test('Host retries a transient 503 within the same response without replaying We
   assert.equal(f.sent.length, 1, 'Web sends one business input; only Host retries the provider');
   assert.equal(f.sent[0].text, text);
   assert.equal(f.provider.bodies.length, 2);
+  for (const phase of ['waiting', 'requesting']) {
+    const projected = statuses.find(status => status?.model_retry?.phase === phase);
+    assert.ok(projected, `Web displays the native ${phase} retry phase`);
+    assert.equal(projected.model_retry.attempt, 2);
+    assert.equal(projected.model_retry.max_attempts, 2);
+    assert.match(projected.label, /2\/2/);
+  }
+  assert.equal(store.state.status.model_retry, null, 'completion clears the native retry display');
 });
 
 test('a missing local read is a failed native tool with its complete reason in history and export', { timeout: 60000 }, async t => {
@@ -236,4 +246,97 @@ test('native agent creation defaults and inherited caller settings preserve chil
   const exported = f.export([notificationBlock]);
   assert.ok(exported.includes(childAnswer));
   assert.doesNotMatch(exported, /(?:## You\b|\*\*You(?: \(steer\))?:\*\*)/, 'agent-originated content must not be labelled as the user');
+});
+
+
+test('failure-paused Sessions consume queued input once only after an explicit original-target Web resume', { timeout: 60000 }, async t => {
+  const f = await sessionFixture(t), store = MC.createStore(), idlePause = Promise.withResolvers();
+  const app = new HostApplication(store, () => {
+    if (store.state?.status.paused && !store.state.status.busy) idlePause.resolve();
+  });
+  await app.initialize(f.connection, { initial_agent: initialAgent(), templates: [] });
+  const execute = async operation => {
+    assert.ok(operation);
+    operation.navigation = app.navigation;
+    try { return await app.execute(operation); }
+    finally { store.intents.delete(operation.id); }
+  };
+  await execute(MC.intent(store, MC.intents.submit('Fail this request without retrying')));
+  (await f.provider.next()).error('Controlled permanent provider failure', { status: 400 });
+  const failed = await f.wait(event => event.kind === 'turn.finished', 'permanent Turn failure');
+  assert.equal(failed.data.outcome, 'failed');
+  const paused = await f.wait(event => event.kind === 'session.state' && event.data.pause_reasons.includes('execution_failure') && !event.data.active_turn_id, 'idle failure-paused scheduling');
+  assert.equal(paused.data.scheduling, 'paused');
+  await deadline(idlePause.promise, 'Web observes the idle failure pause');
+  assert.equal(store.state.status.paused, true);
+  assert.equal(store.state.status.busy, false);
+
+  const queuedText = 'Run this already accepted message after explicit resume';
+  await execute(MC.intent(store, MC.intents.submit(queuedText)));
+  const queued = await f.connection.call('input.list', { target: f.target });
+  const accepted = [...queued.next_step, ...queued.next_turn].find(entry => entry.input.text === queuedText);
+  assert.ok(accepted, 'real Host retains the input without starting a new Turn');
+  const stillPaused = await f.connection.call('session.state', { target: f.target });
+  assert.equal(stillPaused.data.scheduling, 'paused');
+  assert.equal(stillPaused.data.active_turn_id, null);
+  assert.equal(f.provider.bodies.length, 1, 'sending does not implicitly restore scheduling');
+
+  const operation = MC.intent(store, MC.intents.resume());
+  const calls = [], call = f.connection.call.bind(f.connection);
+  f.connection.call = (method, params, ...options) => { calls.push({ method, params }); return call(method, params, ...options); };
+  app.newDraft(f.workspace, f.target.agent_id);
+  const result = await execute(operation);
+  assert.equal(result.receipt.kind, 'session.resume');
+  assert.deepEqual(calls.find(entry => entry.method === 'session.resume').params.target, f.target);
+  assert.equal(calls.filter(entry => entry.method === 'session.resume').length, 1);
+  assert.equal(store.state.session, null, 'resume does not navigate back or retarget the draft');
+  const resumed = await f.provider.next();
+  assert.ok(resumed.body.messages.some(message => messageText(message)?.includes(queuedText)));
+  resumed.finish('The queued message ran once after explicit resume.');
+  const completed = await f.wait(event => event.kind === 'turn.finished' && event.turn_id !== failed.turn_id, 'resumed Turn completion');
+  assert.equal(completed.data.outcome, 'completed');
+  const history = await f.history();
+  assert.equal(history.data.items.filter(item => item.kind === 'user' && item.message_id === accepted.input.message_id).length, 1);
+  assert.equal(f.sent.filter(message => message.text === queuedText).length, 1, 'resume never resends the queued message');
+  assert.equal(f.provider.bodies.length, 2);
+});
+
+
+test('explicit Web resume rechecks a repaired workspace blocker even with native auto scheduling', { timeout: 60000 }, async t => {
+  const f = await sessionFixture(t), workspace = join(f.workspace, 'subdirectory');
+  const info = await f.connection.call('session.get', { target: f.target });
+  await f.connection.call('session.update', { target: f.target, operation_id: newId(), expected_config_revision: info.config_revision,
+    changes: { config: { workspace: { path: workspace } } } });
+  const store = MC.createStore(), blockedStatus = Promise.withResolvers();
+  const app = new HostApplication(store, () => {
+    if (store.state?.status.block_reason && !store.state.status.busy) blockedStatus.resolve();
+  });
+  await app.initialize(f.connection, { initial_agent: initialAgent(), templates: [] });
+  await rmdir(workspace); // Remove only the empty directory owned by this fixture.
+  const text = 'Execute once after the workspace is restored';
+  const send = MC.intent(store, MC.intents.submit(text)); send.navigation = app.navigation;
+  try { await app.execute(send); } finally { store.intents.delete(send.id); }
+  const blocked = await f.wait(event => event.kind === 'session.state' && !!event.data.block_reason, 'workspace preparation blocker');
+  assert.equal(blocked.data.scheduling, 'auto');
+  assert.equal(blocked.data.active_turn_id, null);
+  await deadline(blockedStatus.promise, 'Web observes the workspace preparation blocker');
+  assert.equal(store.state.status.paused, false);
+  assert.ok(store.state.status.block_reason);
+  const queued = await f.connection.call('input.list', { target: f.target });
+  assert.equal([...queued.next_step, ...queued.next_turn].filter(entry => entry.input.text === text).length, 1);
+  assert.equal(f.provider.bodies.length, 0, 'resource preparation fails before a model request');
+  await mkdir(workspace);
+  const resume = MC.intent(store, MC.intents.resume()); resume.navigation = app.navigation;
+  let result;
+  try { result = await app.execute(resume); } finally { store.intents.delete(resume.id); }
+  assert.equal(result.receipt.kind, 'session.resume');
+  const model = await f.provider.next();
+  assert.ok(model.body.messages.some(message => messageText(message)?.includes(text)));
+  model.finish('Resumed after repairing the workspace.');
+  const completed = await f.wait(event => event.kind === 'turn.finished', 'repaired workspace Turn completion');
+  assert.equal(completed.data.outcome, 'completed');
+  const state = await f.connection.call('session.state', { target: f.target });
+  assert.equal(state.data.block_reason, null);
+  assert.equal(f.sent.length, 1, 'explicit recovery does not resend accepted input');
+  assert.equal(f.provider.bodies.length, 1);
 });

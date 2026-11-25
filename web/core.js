@@ -144,6 +144,7 @@ const intents = {
   submit: text => ({ kind: 'submit', text }), queue: text => ({ kind: 'queue', text }),
   cancel: (turn_id, operation_id) => ({ kind: 'cancel', turn_id, operation_id }),
   answer: (turn_id, interaction_id, choice, load_id) => ({ kind: 'answer', turn_id, interaction_id, choice, load_id }),
+  resume: () => ({ kind: 'resume' }),
   compact: () => ({ kind: 'compact' }), unqueue: (input_id, edit) => ({ kind: 'unqueue', input_id, edit }),
   loadOlder: () => ({ kind: 'load_older' }), openSession: session_id => ({ kind: 'open_session', session_id }),
   newSession: (workspace, agent_id, bootstrap) => ({ kind: 'new_session', workspace, agent_id, bootstrap }),
@@ -329,6 +330,7 @@ function textPageRanges(text, maxChars = 16384) {
   }
   return ranges.length ? ranges : [{ start: 0, end: 0 }];
 }
+const toolKey = b => JSON.stringify([b.host_id, b.host_incarnation, b.agent_id, b.session_id, b.turn_id, b.tool_call_id]);
 const toolOutput = b => b.output_text || '';
 const meaningfulText = text => /\S/.test(text || '');
 function toolKind(name) {
@@ -397,7 +399,7 @@ function groupTools(blocks, from, to) {
       for (const i of run) { if (toolKind(blocks[i].name) === 'read') reads++; if (blocks[i].state === 'running' || blocks[i].state === 'pending') live = true; }
       const searches = run.length - reads;
       out.push({
-        key: 'g' + blocks[run[0]].tool_call_id, head: run[0], members: run, run: live,
+        key: 'g' + encodeURIComponent(toolKey(blocks[run[0]])), head: run[0], members: run, run: live,
         label: !searches ? (live ? 'Reading ' : 'Read ') + plural(reads, 'file') : !reads ? (live ? 'Searching · ' : 'Searched ') + plural(searches, 'time')
           : (live ? 'Exploring ' : 'Explored ') + plural(reads, 'file') + ' · ' + plural(searches, 'search', 'searches'),
       });
@@ -418,7 +420,7 @@ function foldTurns(blocks, from, to) {
   let start = from, promptAt = null;
   for (let i = from; i < to; i++) {
     const b = blocks[i];
-    if ((b.type === 'user' && b.kind !== 'steering') || b.type === 'earlier') { start = i + 1; promptAt = b.type === 'user' ? b.at : null; continue; }
+    if ((b.type === 'user' && b.source?.kind !== 'agent' && b.kind !== 'steering') || b.type === 'earlier') { start = i + 1; promptAt = b.type === 'user' ? b.at : null; continue; }
     if (b.type !== 'turn_end') continue;
     let fin = i;
     for (let j = i - 1; j >= start && blocks[j].type !== 'tool'; j--) if (blocks[j].type === 'assistant' && meaningfulText(blocks[j].text)) { fin = j; break; }
@@ -434,7 +436,7 @@ function foldTurns(blocks, from, to) {
     };
     for (let j = start; j < i; j++) {
       const x = blocks[j];
-      if (x.type === 'user' && x.kind === 'steering') {
+      if (x.type === 'user' && x.source?.kind !== 'agent' && x.kind === 'steering') {
         steered = true; finish(x.at); at = x.at; segment = j + 1;
       } else if (j < fin && !projectionLabels(x).length) {
         if (x.type === 'tool') { tools++; if (x.state === 'failed') failed++; }
@@ -753,7 +755,7 @@ export {
   WINDOW, inline, parseMd, mdInc, backoff, basename, plural, titled, quiet, midTrunc, mergeReturned, deviceName,
   installOffer, intents, queries, fs, createStore, intent, newDraftVersion, captureTarget, syncReply, pending, disconnect,
   sendAgain, discardUnconfirmed, MAX_INTENTS, MAX_INTENT_TEXT_BYTES, unconfirmed, unreachable, fsError, errorText, stamp, relTime, sessionLayout, groupRows, PINNED_KEY, recent, finishedText, prunePins,
-  fmtElapsed, fmtTok, fmtNum, groupTools, foldTurns, findBlocks, foldText, toolInfo, toolOutput, boundedPreview, textPageRanges, meaningfulText, parseDiff, diffStats, liveBlock, failureView, turnEnd,
+  fmtElapsed, fmtTok, fmtNum, groupTools, foldTurns, findBlocks, foldText, toolInfo, toolKey, toolOutput, boundedPreview, textPageRanges, meaningfulText, parseDiff, diffStats, liveBlock, failureView, turnEnd,
   changesText, compactionText, statusLine, placeholder, allowedText, canStop, primaryKind, primaryTap, TAP_SLOP, approvalKey, approvalTitle, interactionKey, answerPending, validAnswerText, ANSWER_TEXT_BYTES, textAnswer,
   approvalOptions, approvalBody, approvalLine, changeStatus, contextView, projectionLabels, exportMd, slashMenu, parseSlash, atToken,
   insertMention, pushRecent, literal, composerKey, commandList, isUserInput, queueView, thinkingPreview, splitPath, within, crumbs, tilde, isDrive,

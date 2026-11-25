@@ -57,3 +57,73 @@ test('tool channels use native ToolCall identity even with a response index in s
   const block = view.render().blocks[0]; assert.equal(block.output_text, 'i🙂'); assert.equal(block.output_lines, 1); assert.equal(block.tool_call_id, 'tool'); assert.equal(block.response_index, 2);
   assert.equal(statusView({ compaction: { state: { phase: 'finished' } } }).compacting, false);
 });
+
+test('status exposes the active native retry and pause facts without obscuring higher-priority state', () => {
+  const retry = { response_index: 0, phase: 'waiting', attempt: 2, max_attempts: 4,
+    fault: { type: 'TURN_MODEL_UPSTREAM_OVERLOADED', code: 4202, message: 'Try later' }, retry_at: '2026-11-25T00:00:10Z' };
+  const turn = { ...model, state: 'running', phase: 'model', model_retry: retry };
+  const state = { active_turn_id: model.turn_id, load_id: model.load_id, scheduling: 'paused', pause_reasons: ['execution_failure'], pending_interactions: [] };
+  let status = statusView(state, turn);
+  assert.equal(status.paused, true); assert.deepEqual(status.pause_reasons, ['execution_failure']);
+  assert.equal(status.model_retry, retry); assert.equal(status.label, 'Waiting to retry · 2/4');
+  status = statusView(state, { ...turn, model_retry: { ...retry, phase: 'requesting' } });
+  assert.equal(status.label, 'Retrying model · 2/4');
+  assert.equal(statusView({ ...state, block_reason: { message: 'Storage blocked' } }, turn).label, 'Storage blocked');
+  assert.equal(statusView({ ...state, pending_interactions: [{}] }, turn).label, 'Needs your answer');
+  assert.equal(statusView({ ...state, compaction: { state: { phase: 'summarizing' } } }, turn).label, 'Compacting context');
+  assert.equal(statusView({ ...state, preparing: true }, turn).label, 'Preparing');
+  assert.equal(statusView({ ...state, lifecycle: 'closed' }, turn).label, 'closed');
+  assert.equal(statusView({ scheduling: 'auto', pause_reasons: [] }).paused, false);
+});
+
+test('retry projection excludes stale identities, inactive phases and completed attempts', () => {
+  const retry = { response_index: 0, phase: 'waiting', attempt: 2, max_attempts: 2, fault: { message: 'temporary' } };
+  const state = { active_turn_id: model.turn_id, load_id: model.load_id, scheduling: 'auto', pending_interactions: [] };
+  const turn = { ...model, state: 'running', phase: 'model', model_retry: retry };
+  const stale = [
+    [state, { ...turn, load_id: 'old-load' }],
+    [state, { ...turn, turn_id: 'old-turn' }],
+    [{ ...state, active_turn_id: null }, turn],
+    [{ ...state, load_id: null }, turn],
+    ...['cancelling', 'finalizing', 'finished'].map(value => [state, { ...turn, state: value }]),
+    [state, { ...turn, phase: 'tools' }],
+    [state, { ...turn, phase: null }],
+    [state, { ...turn, model_retry: null }],
+  ];
+  for (const [snapshot, old] of stale) {
+    const actual = statusView(snapshot, old);
+    assert.equal(actual.model_retry, null, JSON.stringify({ snapshot, old }));
+    assert.doesNotMatch(actual.label, /retry/i);
+  }
+});
+
+test('native baseline and later Turn revisions clear retries without showing stale Loads or Turns', () => {
+  const view = new SessionObservation(session), retry = { phase: 'waiting', response_index: 0, attempt: 2, max_attempts: 2, fault: { message: 'overloaded' } };
+  const snapshot = (patch = {}) => ({ ...session, kind: 'session.state', data: { controller_revision: 1, runner_revision: 1,
+    load_id: 'load', active_turn_id: 'turn', scheduling: 'auto', pause_reasons: [], pending_interactions: [], ...patch } });
+  const turn = (patch = {}, identity = model) => ({ ...identity, kind: 'turn.state', data: { runner_revision: 1, state: 'running', phase: 'model', model_retry: retry, ...patch } });
+  const status = () => statusView(view.state, view.turns.get(view.state.active_turn_id));
+  view.baseline({ initial_states: [snapshot(), turn()], output_positions: [] });
+  assert.equal(status().label, 'Waiting to retry · 2/2');
+  view.event(turn({ runner_revision: 2, model_retry: null }));
+  assert.equal(status().model_retry, null); assert.equal(status().label, 'Working');
+  view.event(turn({ runner_revision: 1 }));
+  assert.equal(status().model_retry, null, 'an older turn revision cannot restore retry state');
+  view.event(snapshot({ controller_revision: 2, runner_revision: 1, load_id: 'new-load', active_turn_id: 'new-turn' }));
+  view.event(turn({ runner_revision: 3 }));
+  assert.equal(status().model_retry, null, 'an old Turn cannot leak into a new active Turn');
+  view.event(turn({ runner_revision: 1 }, { ...model, turn_id: 'new-turn', load_id: 'old-load' }));
+  assert.equal(status().model_retry, null, 'an event from an old Load cannot be shown for the new Load');
+  view.event(turn({ runner_revision: 2, model_retry: { ...retry, phase: 'requesting' } }, { ...model, turn_id: 'new-turn', load_id: 'new-load' }));
+  assert.equal(status().label, 'Retrying model · 2/2');
+  view.event(turn({ runner_revision: 99 }, { ...model, turn_id: 'new-turn', load_id: 'old-load' }));
+  assert.equal(status().label, 'Retrying model · 2/2', 'a late old Load cannot replace the current Turn snapshot');
+  view.event(turn({ runner_revision: 3, state: 'finalizing' }, { ...model, turn_id: 'new-turn', load_id: 'new-load' }));
+  assert.equal(status().model_retry, null);
+});
+
+test('a finished tool state with a provided answer is projected as completed', () => {
+  const view = new SessionObservation(session), tool = { ...session, turn_id: 'turn', load_id: 'load', tool_call_id: 'ask' };
+  view.event({ ...tool, kind: 'toolcall.state', data: { response_index: 0, name: 'ask', state: 'finished', outcome: 'input_provided', runner_revision: 1 } });
+  assert.equal(view.render().blocks[0].state, 'completed');
+});

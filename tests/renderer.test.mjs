@@ -341,7 +341,7 @@ test('worked segments preserve steers and known timestamps without inventing a t
 test('consecutive reads and searches group into one row with a count', () => {
   const bl = [tool('a', 'read'), said(''), tool('b', 'read'), tool('c', 'grep'), tool('d', 'bash'), tool('e', 'read'), tool('f', 'glob'), said('x'), tool('g', 'read'), tool('h', 'read', { state: 'running' }), tool('i', 'grep'), tool('j', 'grep')];
   const g = plain(MC.groupTools(bl, 0, 9));
-  assert.deepEqual(g.map(x => [x.key, x.members, x.label]), [['ga', [0, 2, 3], 'Explored 2 files · 1 search'], ['ge', [5, 6], 'Explored 1 file · 1 search']]);
+  assert.deepEqual(g.map(x => [x.key, x.members, x.label]), [['g' + encodeURIComponent(MC.toolKey(bl[0])), [0, 2, 3], 'Explored 2 files · 1 search'], ['g' + encodeURIComponent(MC.toolKey(bl[5])), [5, 6], 'Explored 1 file · 1 search']]);
   assert.deepEqual(plain(MC.groupTools(bl, 8, 10)).map(x => [x.label, x.run]), [['Reading 2 files', true]]);
   assert.deepEqual(plain(MC.groupTools(bl, 10, 12)).map(x => x.label), ['Searched 2 times']);
   assert.deepEqual(plain(MC.groupTools([tool('a', 'read')], 0, 1)), []);
@@ -362,14 +362,14 @@ test('find matches messages, answers, thinking, tool targets and output case-ins
   };
   vm.runInNewContext(source.slice(source.indexOf('function runFind('), source.indexOf('function findStep(')), context);
   context.runFind();
-  assert.deepEqual([...opened], [['fold', true], ['group', true], ['ta', true]]);
+  assert.deepEqual([...opened], [['fold', true], ['group', true], ['t' + encodeURIComponent(MC.toolKey(bl[2])), true]]);
   assert.deepEqual(draws.pop(), [2], 'only the hidden match needs its body redrawn');
   context.runFind();
   assert.deepEqual(draws.pop(), [], 'already-visible matches keep their DOM');
   context.roles = []; opened.clear(); bl[2].state = 'failed';
   context.runFind();
   assert.deepEqual(draws.pop(), [], 'a failed tool already shows its output');
-  assert.equal(opened.get('ta'), true, 'the search keeps the tool open if its default later changes');
+  assert.equal(opened.get('t' + encodeURIComponent(MC.toolKey(bl[2]))), true, 'the search keeps the tool open if its default later changes');
 });
 
 test('the composer says what typing does: idle, running with a keyboard, running on touch', () => {

@@ -166,7 +166,7 @@ test('captured Context depends on its own native Session across navigation, righ
 test('already-open Session menus refresh target busy and connection rights while keeping the compact target', () => {
   const sheets = [], compacted = [], rights = { online: true, operating: true };
   const { context, S, a, b } = sessionContext({
-    online: () => rights.online, operating: () => rights.operating, sheet: options => sheets.push(options),
+    online: () => rights.online, operating: () => rights.operating, pendingKind: () => false, sheet: options => sheets.push(options),
     menuRow: (_m, _icon, label, onclick, options = {}) => h('button', { ...options, onclick }, label), pinRow: () => null,
     rename() {}, openChanges() {}, openContext() {}, actions: { find() {} }, openInfo() {}, copyText() {}, exportSession() {}, remove() {},
     compactNow: (_done, target) => compacted.push(target),

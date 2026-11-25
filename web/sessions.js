@@ -1,5 +1,5 @@
 import * as MC from './core.js';
-import { HOST, S, ask, fsCall, hostNow, intent, isHalted, isMain, online, operating, recoverObservations, sessionStatus, signOut, stampAt, targetSession, turnStatus, tz, viewed } from './net.js';
+import { HOST, S, ask, fsCall, hostNow, intent, isHalted, isMain, online, operating, pendingKind, recoverObservations, sessionStatus, signOut, stampAt, targetSession, turnStatus, tz, viewed } from './net.js';
 import { $, actions, announce, appendDirectoryPage, apple, closeAll, copyButton, copyText, diffView, errBox, fill, findSheet, h, hover, icon, installApp, installable, lastError, layout, loading, menuRow, notify, openLastError, part, popModal, prefs, pushModal, refreshSheets, rowText, set, setPref, share, sheet, showError, spin, standalone, toast, wide } from './ui.js';
 
 // ---- sheets ----
@@ -20,9 +20,18 @@ function seg(label, items, value, set, disabled = false) {
 function switchRow(label, sub, on, set, disabled) {
   return h('label', 'sw', h('span', '', label, sub && h('small', '', sub)), h('input', { type: 'checkbox', role: 'switch', 'data-k': label, checked: on, disabled, onchange: e => set(e.target.checked) }));
 }
-function sessionTarget(session = S.state.session) {
+export function sessionTarget(session = S.state.session) {
   if (!session) return null;
   return { host_id: S.state.host?.host_id, host_incarnation: S.state.host?.host_incarnation, agent_id: session.agent_id, session_id: session.id };
+}
+export function canResumeSession(target) {
+  const session = targetSession(target), status = sessionStatus(target);
+  const lifecycle = session?.state?.lifecycle ?? session?.lifecycle;
+  return !!session && !!status.available && !!(status.paused || status.block_reason) && !['closing', 'closed'].includes(lifecycle) && operating() && !pendingKind('resume');
+}
+export function resumeSession(target) {
+  if (!canResumeSession(target)) return false;
+  return intent({ ...MC.intents.resume(), target });
 }
 const approvalModes = [['Ask', 'ask'], ['Automatic', 'auto'], ['Read only', 'read_only']];
 export function openSettings() {
@@ -50,7 +59,7 @@ export function openSettings() {
           h('button', { class: 'row flat', disabled: !lastError(), onclick: openLastError }, icon('warn', 'ri'), rowText('Last error', 'View the most recent error in this tab'))),
         h('h3', 'sec2', 'About'), h('div', 'list',
           h('div', 'row flat', rowText('Host'), h('span', 'val', HOST)),
-          h('div', 'row flat', rowText('MiniCore Web'), h('span', 'val', '0.1.2')),
+          h('div', 'row flat', rowText('MiniCore Web'), h('span', 'val', '0.1.3')),
           inst === 'prompt' && h('button', { class: 'row flat', onclick: installApp }, icon('down', 'ri'), rowText('Install app', 'Open MiniCore from your home screen')),
           inst === 'ios' && h('div', 'row flat', icon('share', 'ri'), rowText('Install app', 'Share → Add to Home Screen'),
             h('button', { class: 'ib s', 'aria-label': 'Dismiss', onclick: () => { localStorage.setItem('minicore.installHint', '1'); refreshSheets(); } }, icon('x', 'sm')))),
@@ -199,7 +208,8 @@ export function exportSession() { share(S.state.session.title || 'MiniCore sessi
 const KEYS = [['Esc', 'Close the top sheet or stop the turn'], ['Enter', 'Send, or steer a running turn (“Enter sends”)'], ['⌘/Ctrl Enter', 'Send, or steer a running turn'], ['⌥/Alt Enter', 'Queue a follow-up while a turn runs'], ['↑ ↓', 'Recent prompts in an empty composer'],
   ['⌘/Ctrl K', 'Commands and prompts'], ['⌘/Ctrl F', 'Find in session'], ['⌘/Ctrl ⇧ F', 'Search sessions'], ['Alt ↑ ↓', 'Previous or next session'], ['Y N', 'Allow once or deny an approval'], ['End', 'Jump to the latest message'], ['?', 'This help']];
 export function openHelp() {
-  sheet({ key: 'help', cls: 'dialog', title: 'Keyboard shortcuts', body: () => h('dl', 'kv keys', KEYS.map(([k, d]) => [h('dt', '', h('kbd', '', k)), h('dd', '', d)])) });
+  sheet({ key: 'help', cls: 'dialog', title: 'Keyboard shortcuts', body: () => [h('dl', 'kv keys', KEYS.map(([k, d]) => [h('dt', '', h('kbd', '', k)), h('dd', '', d)])),
+    h('p', 'hint', 'Paused or blocked Sessions keep new messages queued. Use Resume session in the status strip or Session menu to explicitly restore scheduling; Host blockers may still need attention.')] });
 }
 
 export function openApprovals() {
@@ -382,10 +392,11 @@ function sessionActions(id) {
   const target = sessionTarget(x);
   sheet({
     key: 'actions', cls: 'dialog', title: MC.titled(x.title), sub: MC.tilde(x.workspace),
-    deps: () => [online(), operating(), sessionStatus(target), targetSession(target)?.current],
+    deps: () => [online(), operating(), sessionStatus(target), targetSession(target)?.current, pendingKind('resume')],
     body: m => h('div', 'list',
       !targetSession(target)?.current && menuRow(m, 'open', 'Open', () => openLive(id), { focus: true, disabled: !online() || !targetSession(target) }),
       pinRow(m, id),
+      (sessionStatus(target).paused || sessionStatus(target).block_reason) && menuRow(m, 'retry', 'Resume session', () => resumeSession(target), { disabled: !canResumeSession(target) }),
       menuRow(m, 'edit', 'Rename', () => rename(id), { focus: targetSession(target)?.current, disabled: !operating() || !targetSession(target) }),
       menuRow(m, 'copy', 'Copy session id', () => copyText(id)),
       menuRow(m, 'trash', 'Delete session', () => remove(id), { cls: 'bad', disabled: !operating() || !targetSession(target) })),
@@ -433,9 +444,10 @@ export function openSessionMenu() {
   const target = sessionTarget(s);
   sheet({
     key: 'menu', cls: 'dialog', title: MC.titled(s.title), sub: MC.tilde(s.workspace),
-    deps: () => [online(), operating(), sessionStatus(target)],
+    deps: () => [online(), operating(), sessionStatus(target), pendingKind('resume')],
     body: m => h('div', 'list',
-      pinRow(m, s.id), menuRow(m, 'edit', 'Rename', () => rename(s.id), { disabled: !operating() || !targetSession(target) }), menuRow(m, 'diff', 'Changes', openChanges, { disabled: !online() || !targetSession(target) }), menuRow(m, 'gauge', 'Context', openContext, { disabled: !online() || !targetSession(target) }),
+      pinRow(m, s.id), (sessionStatus(target).paused || sessionStatus(target).block_reason) && menuRow(m, 'retry', 'Resume session', () => resumeSession(target), { disabled: !canResumeSession(target) }),
+      menuRow(m, 'edit', 'Rename', () => rename(s.id), { disabled: !operating() || !targetSession(target) }), menuRow(m, 'diff', 'Changes', openChanges, { disabled: !online() || !targetSession(target) }), menuRow(m, 'gauge', 'Context', openContext, { disabled: !online() || !targetSession(target) }),
       menuRow(m, 'layers', 'Compact now', () => compactNow(null, target), { disabled: !operating() || !sessionStatus(target).available || sessionStatus(target).busy || sessionStatus(target).compacting }), menuRow(m, 'search', 'Find in session', () => actions.find()), menuRow(m, 'info', 'Session info', openInfo),
       menuRow(m, 'copy', 'Copy session id', () => copyText(s.id)), menuRow(m, 'share', 'Share or export', exportSession, { sub: 'Currently loaded transcript' }),
       menuRow(m, 'trash', 'Delete session', () => remove(s.id), { cls: 'bad', disabled: !operating() || !targetSession(target) })),
