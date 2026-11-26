@@ -1,13 +1,13 @@
 # MiniCore Web
 
-MiniCore Web 0.12.15 是 MiniCore Host 的独立静态网页客户端。界面迁移自
+MiniCore Web 0.12.16 是 MiniCore Host 的独立静态网页客户端。界面迁移自
 minicore-tui 0.9.9 的网页，保留原有布局、样式、增量 Markdown、工具卡片和
 桌面／手机交互，直接使用 Host 原生 WSS JSON-RPC，支持连接独立 Host 或在
 `minicore-tui` 中通过 `/remote`（别名 `/wss`）按需开放的内嵌 Host（含反向代理 /
 Cloudflare 代理转 `wss://` 场景）。登录页可直接编辑 Host URL（`ws://...` 或 `wss://...`），也支持
 通过 `?host=wss://...` 预填地址（从不从 URL 接受密钥）。
 
-工作分支为 `dev`。配套后端为 **minicore-host 0.12.15**；
+工作分支为 `dev`。配套后端为 **minicore-host 0.12.16**；
 Web 的行为约定见 [SPEC.md](SPEC.md)。
 
 ## 运行
@@ -41,7 +41,7 @@ minicore-host \
 
 Host 持有 Agent、Session、Turn、工具、审批、配置和持久化。
 这里使用独立 Host 的 WSS 服务，升级 TUI 不会替换这个独立 Host。
-minicore-tui 0.12.15 可通过 `/remote`（别名 `/wss`）开放内嵌 Host 的 WebSocket；
+minicore-tui 0.12.16 可通过 `/remote`（别名 `/wss`）开放内嵌 Host 的 WebSocket；
 两个 Host 进程仍不能共用同一数据根目录。
 
 ### 2. 配置并启动 Web

@@ -1,6 +1,6 @@
 {
   "name": "minicore-web",
-  "version": "0.12.15",
+  "version": "0.12.16",
   "private": true,
   "type": "module",
   "description": "A static web client for MiniCore Host",
