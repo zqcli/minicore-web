@@ -1,5 +1,6 @@
 import * as MC from './core.js';
-import { closePriMenu, followEnd, openFind, markDirty, onNewSession, openPlus, renderDock, renderEmpty, renderTop, resetTranscript, returned, returnedToDraft, schedule, settleSubmission, stop, syncApproval, toLatest, unconfirmedHome, unqueueRefused } from './conversation.js';
+import { openTasks, renderTasks, resetTasks } from './tasks.js';
+import { closePriMenu, followEnd, gotoTaskOrigin, openFind, markDirty, onNewSession, openPlus, renderDock, renderEmpty, renderTop, resetTranscript, returned, returnedToDraft, schedule, settleSubmission, stop, syncApproval, toLatest, unconfirmedHome, unqueueRefused } from './conversation.js';
 import { S, bind, boot, handshake, isMain, pump, repaint, turnStatus, viewed, wake } from './net.js';
 import { buildNav, clearFailed, clearPending, closeNav, modelSettled, onNotice, openHelp, openInfo, openLive, openNav, openNew, openSessionMenu, renderAttention, renderBanners, renderNav, sessionEvent, settle, stepSession, syncTick } from './sessions.js';
 import { $, actions, announce, h, inField, keepAwake, notify, reduced, refreshSheets, rememberError, set, showError, toast, topModal, topPanel } from './ui.js';
@@ -15,6 +16,7 @@ function onMessage(msg, fx) {
     const target = Object.fromEntries(['host_id', 'host_incarnation', 'agent_id', 'session_id', 'load_id', 'turn_id'].filter(key => msg[key] != null).map(key => [key, msg[key]]));
     rememberError({ text: msg.data.fault?.message ?? msg.data.reason ?? 'Turn failed', target, ...(msg.data.fault && { fault: msg.data.fault }) });
   }
+  if (fx.welcome) resetTasks();
   if (fx.newSession) onNewSession();
   if (fx.dirty) markDirty(fx.dirty);
   if (fx.state || fx.welcome) renderState();
@@ -27,7 +29,7 @@ function onAck(a) {
   const k = a.kind;
   // A refused input is only unsent when the server says the Agent never took it; an unknown one
   // stays unconfirmed, and an accepted one whose turn failed to start is still accepted.
-  if (k === 'submit' || k === 'queue') settleSubmission(a);
+  if ((k === 'submit' || k === 'queue') && !a.spec.taskMessage) settleSubmission(a);
   if (a.start_error) showError(a.errorRecord);
   if (k === 'unqueue' && !a.ok) unqueueRefused(a.spec.input_id);
   if (k === 'unqueue' && a.ok && a.spec.edit && a.text != null) {
@@ -47,6 +49,7 @@ function onAck(a) {
 }
 
 function connectionLost() {
+  resetTasks();
   unconfirmedHome();
   clearPending();
   modelSettled();
@@ -84,7 +87,7 @@ function renderState() {
   if (!S.state || !isMain()) return;
   const s = S.state;
   clearFailed();
-  renderBar(); renderBanners(); renderNav(); renderDock(); syncApproval();
+  renderBar(); renderBanners(); renderNav(); renderDock(); renderTasks(); syncApproval();
   if (!!s.status.busy !== wasBusy) {
     wasBusy = !!s.status.busy;
     announce(wasBusy ? 'Working' : 'Turn ended');
@@ -148,7 +151,9 @@ if (window.visualViewport) {
   visualViewport.addEventListener('scroll', fit);
   fit();
 }
-bind({ message: onMessage, lost: connectionLost, render: renderState, reset: resetTranscript });
+bind({ message: onMessage, lost: connectionLost, render: renderState, reset: () => { resetTasks(); resetTranscript(); } });
 buildNav();
 actions.syncWake = syncWake;
+actions.tasks = openTasks;
+actions.gotoTaskOrigin = gotoTaskOrigin;
 boot();

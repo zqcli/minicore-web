@@ -19,7 +19,7 @@ function worker() {
     clients: { claim: async () => {}, matchAll: async () => [] },
     caches: {
       open: async () => cache,
-      keys: async () => ['unrelated-app', 'minicore-29', 'minicore-web-0.0.1', 'minicore-web-0.1.0', 'minicore-web-0.1.1', 'minicore-web-0.1.2', 'minicore-web-0.1.3'],
+      keys: async () => ['unrelated-app', 'minicore-29', 'minicore-web-0.0.1', 'minicore-web-0.1.0', 'minicore-web-0.1.1', 'minicore-web-0.1.2', 'minicore-web-0.1.3', 'minicore-web-0.1.4'],
       delete: async name => deleted.push(name),
     },
     fetch: async request => { fetched.push(request); return new Response('fresh asset'); },
@@ -40,6 +40,9 @@ test('installation uses only public assets beneath the application scope and omi
   await w.dispatch('install');
   assert.ok(w.installed.some(request => request.url.endsWith('/host.js')));
   assert.ok(w.installed.some(request => request.url.endsWith('/host-state.js')));
+  for (const asset of ['tasks.js', 'tasks-state.js', 'task-observation.js', 'tasks.css']) {
+    assert.ok(w.installed.some(request => request.url.endsWith('/' + asset)), asset + ' must be available after a PWA update');
+  }
   assert.ok(w.installed.every(request => request.url.startsWith('https://static.example/app/') && request.credentials === 'omit'));
   assert.ok(w.installed.every(request => !request.url.endsWith('/config.json')));
 });
@@ -47,7 +50,7 @@ test('installation uses only public assets beneath the application scope and omi
 test('activation removes only obsolete caches owned by MiniCore Web', async () => {
   const w = worker();
   await w.dispatch('activate');
-  assert.deepEqual(w.deleted, ['minicore-web-0.0.1', 'minicore-web-0.1.0', 'minicore-web-0.1.1', 'minicore-web-0.1.2']);
+  assert.deepEqual(w.deleted, ['minicore-web-0.0.1', 'minicore-web-0.1.0', 'minicore-web-0.1.1', 'minicore-web-0.1.2', 'minicore-web-0.1.3']);
 });
 
 test('nonassets, authorization, query strings, other origins and mutations bypass the cache handler', async () => {

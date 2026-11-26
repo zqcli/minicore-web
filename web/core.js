@@ -414,40 +414,85 @@ function groupTools(blocks, from, to) {
   end();
   return out;
 }
-// Steering messages split finished work so folding never moves steps across a user's instruction.
-function foldTurns(blocks, from, to) {
+// Keep the live preview bounded before normalizing it; complete source stays in the block.
+function workPreview(b, index, blocks) {
+  const tool = b.type === 'tool', text = tool ? b.detail : meaningfulText(b.text) ? b.text : b.reasoning;
+  const clipped = boundedPreview(text || '', { maxLines: 2, maxChars: 180, tail: !tool });
+  const preview = clipped.text.replace(/\s+/g, ' ').trim();
+  return { kind: tool ? 'tool' : meaningfulText(b.text) ? 'text' : 'thinking',
+    text: (tool ? boundedPreview(b.name || '', { maxLines: 1, maxChars: 64 }).text + (preview ? ' ' : '') : clipped.truncated ? '…' : '')
+      + preview + (clipped.truncated && tool ? '…' : ''),
+    run: tool ? b.state === 'running' || b.state === 'pending' : index === liveBlock(blocks, true) && !meaningfulText(b.text) && !!b.streaming };
+}
+// Runs end at user inputs, never Agent inputs. Only the real active Turn may
+// have a live final run; missing TurnEnd alone is not evidence of execution.
+function foldTurns(blocks, from, to, activeTurn = null) {
   const out = [];
-  let start = from, promptAt = null;
-  for (let i = from; i < to; i++) {
-    const b = blocks[i];
-    if ((b.type === 'user' && b.source?.kind !== 'agent' && b.kind !== 'steering') || b.type === 'earlier') { start = i + 1; promptAt = b.type === 'user' ? b.at : null; continue; }
-    if (b.type !== 'turn_end') continue;
-    let fin = i;
-    for (let j = i - 1; j >= start && blocks[j].type !== 'tool'; j--) if (blocks[j].type === 'assistant' && meaningfulText(blocks[j].text)) { fin = j; break; }
-    let hidden = [], tools = 0, failed = 0, at = promptAt, segment = start, steered = false;
-    const finish = until => {
-      if (hidden.length) {
-        const c = !steered && b.changes;
-        out.push({ key: 'f' + b.turn_id + ':' + segment, at: hidden[0], last: hidden[hidden.length - 1], hidden, tools, failed,
-          ms: at != null && until != null ? until - at : null,
-          added: c && c.files && segment === start ? c.added : null, removed: c && c.files && segment === start ? c.removed : null });
-      }
-      hidden = []; tools = failed = 0;
-    };
-    for (let j = start; j < i; j++) {
-      const x = blocks[j];
-      if (x.type === 'user' && x.source?.kind !== 'agent' && x.kind === 'steering') {
-        steered = true; finish(x.at); at = x.at; segment = j + 1;
-      } else if (j < fin && !projectionLabels(x).length) {
-        if (x.type === 'tool') { tools++; if (x.state === 'failed') failed++; }
-        if ((x.type === 'tool' || x.type === 'assistant') && !quiet(x)) hidden.push(j);
-      }
-    }
-    finish(promptAt != null && b.duration_ms != null ? promptAt + b.duration_ms : null);
-    start = i + 1; promptAt = null;
+  const user = b => b.type === 'user' && b.source?.kind !== 'agent';
+  let first = from, limit = to;
+  // Include adjacent pieces of an edge Turn so an unmounted answer or steer
+  // cannot change the meaning, identity or live state of its visible run.
+  while (first > 0) {
+    const b = blocks[first - 1];
+    if (b.type === 'turn_end' || b.type === 'earlier') break;
+    first--;
+    if (user(b) && b.kind !== 'steering') break;
   }
+  while (limit < blocks.length) {
+    const b = blocks[limit];
+    if (b.type === 'earlier' || (user(b) && b.kind !== 'steering')) break;
+    limit++;
+    if (b.type === 'turn_end') break;
+  }
+  let runs = [], run = { start: first, prompt: null, steps: [] };
+  const pushRun = () => { if (run.prompt || run.steps.length) runs.push(run); };
+  const finish = end => {
+    pushRun();
+    const turn = end?.turn_id || activeTurn;
+    const matchingActive = !end && !!activeTurn && runs.some(r => r.steps.some(i => blocks[i].turn_id === activeTurn));
+    if (turn && (end || matchingActive)) for (let n = 0; n < runs.length; n++) {
+      const r = runs[n], live = matchingActive && n === runs.length - 1;
+      const steps = matchingActive ? r.steps.filter(i => blocks[i].turn_id === activeTurn) : r.steps;
+      const lastTool = steps.findLastIndex(i => blocks[i].type === 'tool');
+      const answer = !live ? steps.findLastIndex(i => blocks[i].type === 'assistant' && meaningfulText(blocks[i].text)) : -1;
+      const answerIndex = answer > lastTool ? steps[answer] : -1;
+      const allHidden = steps.filter(i => i !== answerIndex);
+      const tailIndex = answerIndex >= 0 && meaningfulText(blocks[answerIndex].reasoning) ? answerIndex : null;
+      if (!allHidden.length && tailIndex == null) continue;
+      const hidden = allHidden.filter(i => i >= from && i < to);
+      const tail = tailIndex != null && tailIndex >= from && tailIndex < to ? tailIndex : null;
+      const members = tail == null ? hidden : [...hidden, tail];
+      if (!members.length) continue;
+      const tools = steps.filter(i => blocks[i].type === 'tool').length;
+      const failed = steps.filter(i => blocks[i].type === 'tool' && blocks[i].state === 'failed').length;
+      const openedAt = r.prompt?.at;
+      const finishedAt = typeof end?.finished_at === 'string' ? Date.parse(end.finished_at) : end?.finished_at;
+      const until = n + 1 < runs.length ? runs[n + 1].prompt?.at : finishedAt;
+      const ms = live ? null : runs.length === 1 && end?.duration_ms != null ? end.duration_ms
+        : Number.isFinite(openedAt) && Number.isFinite(until) && until >= openedAt ? until - openedAt : null;
+      const identity = r.prompt?.message_id != null ? 'm' + r.prompt.message_id
+        : r.prompt?.history_position != null ? 'p' + r.prompt.history_position : 'i' + r.start;
+      const changes = n === runs.length - 1 && end?.changes;
+      out.push({ key: 'f' + encodeURIComponent(turn) + ':' + encodeURIComponent(identity), at: members[0], last: members[members.length - 1],
+        hidden, tail, tools, failed, live, ms, added: changes?.files ? changes.added : null, removed: changes?.files ? changes.removed : null,
+        latest: live ? workPreview(blocks[steps[steps.length - 1]], steps[steps.length - 1], blocks) : null });
+    }
+    runs = []; run = { start: 0, prompt: null, steps: [] };
+  };
+  for (let i = first; i < limit; i++) {
+    const b = blocks[i];
+    if (b.type === 'turn_end') { finish(b); run.start = i + 1; }
+    else if (b.type === 'earlier') { runs = []; run = { start: i + 1, prompt: null, steps: [] }; }
+    else if (user(b)) {
+      if (b.kind !== 'steering' && (run.steps.length || runs.length)) finish(null);
+      else pushRun();
+      run = { start: i + 1, prompt: b, steps: [] };
+    } else if (b.type === 'tool' || (b.type === 'assistant' && (meaningfulText(b.text) || meaningfulText(b.reasoning)))) run.steps.push(i);
+  }
+  finish(null);
   return out;
 }
+
 function findBlocks(blocks, q, from, to) {
   const n = q.toLowerCase(), out = [];
   for (let i = from; i < to && n; i++) {
@@ -457,7 +502,7 @@ function findBlocks(blocks, q, from, to) {
   }
   return out;
 }
-const foldText = f => 'Worked' + (f.ms != null ? ' ' + fmtDur(f.ms) : '');
+const foldText = f => f.live ? 'Working' : 'Worked' + (f.ms != null ? ' ' + fmtDur(f.ms) : '');
 const OUTCOME = { completed: 'Completed', cancelled: 'Stopped', interrupted: 'Stopped', failed: 'Failed' };
 // Keep native Fault identifiers separate from optional upstream diagnostics.
 // Historical reasons use this same view without inventing a Fault identity.
@@ -619,7 +664,8 @@ const BUILTINS = [
   ['new', 'Start a new session'], ['model', 'Choose the model and reasoning'], ['rename', 'Rename this session', '[title]'],
   ['compact', 'Compact the context now'], ['context', 'Show what fills the context'], ['changes', 'Show the changed files'],
   ['export', 'Share the transcript as Markdown'], ['find', 'Find in this session'], ['session', 'Show session details'],
-  ['sessions', 'Open the session list'], ['copy', 'Copy the last answer'], ['settings', 'Open settings'], ['help', 'Keyboard shortcuts'],
+  ['sessions', 'Open the session list'], ['tasks', 'Open async tasks'], ['children', 'Open async tasks'],
+  ['copy', 'Copy the last answer'], ['settings', 'Open settings'], ['help', 'Keyboard shortcuts'],
 ].map(([name, description, hint]) => ({ name, description, hint: hint || '', builtin: true }));
 const ALIAS = { diff: 'changes', resume: 'sessions', reasoning: 'model' };
 // Every command the composer offers: the host's templates, then the built-ins the client runs itself.
@@ -632,13 +678,36 @@ function slashMenu(text, commands) {
   const hit = all.filter(c => c.name.toLowerCase().includes(q));
   return hit.filter(c => c.name.toLowerCase().startsWith(q)).concat(hit.filter(c => !c.name.toLowerCase().startsWith(q)));
 }
-// What a "/name args" line is: a built-in (run here), a template (sent), a bare unknown "/word" (refused), or null for plain text.
+// The TUI guards likely command typos, including those with arguments. Paths,
+// multi-line prompts and ordinary slash-led sentences remain literal text.
+function commandSuggestion(name, commands) {
+  const allowed = name.length <= 4 ? 1 : 2;
+  let nearest = null, distance = allowed + 1;
+  for (const candidate of new Set([...commandList(commands).map(c => c.name), ...Object.keys(ALIAS)])) {
+    if (Math.abs(name.length - candidate.length) > allowed) continue;
+    const row = Array.from({ length: candidate.length + 1 }, (_, i) => i);
+    for (let i = 0; i < name.length; i++) {
+      let diagonal = row[0]; row[0] = i + 1;
+      for (let j = 0; j < candidate.length; j++) {
+        const above = row[j + 1];
+        row[j + 1] = Math.min(diagonal + (name[i] !== candidate[j]), above + 1, row[j] + 1);
+        diagonal = above;
+      }
+    }
+    if (row[candidate.length] < distance) { nearest = candidate; distance = row[candidate.length]; }
+  }
+  return nearest;
+}
+// A built-in runs here, a template is sent, likely typos and bare unknown
+// identifiers are refused without clearing the local draft; other text is sent.
 function parseSlash(text, commands) {
   const m = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim());
   if (!m) return null;
   const name = ALIAS[m[1]] || m[1], arg = (m[2] || '').trim();
   if (BUILTINS.some(c => c.name === name)) return { builtin: name, arg };
   if (commands.some(c => c.name === m[1])) return { template: m[1], arg };
+  const suggestion = !/[\r\n]/.test(text) && /^[a-z][a-z0-9_-]*$/i.test(m[1]) ? commandSuggestion(m[1], commands) : null;
+  if (suggestion) return { unknown: m[1], suggestion };
   return !arg && /^[\w-]+$/.test(m[1]) ? { unknown: m[1] } : null;
 }
 function atToken(text, caret) {

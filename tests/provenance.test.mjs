@@ -115,7 +115,7 @@ function renderer() {
     menuRow: (_menu, key, label, onclick, props) => h('button', { ...props, onclick, 'data-k': key }, label),
     sending: () => false, operating: () => true, intent: value => sent.push(value), turnStatus: () => ({ busy: false }),
   });
-  vm.runInContext(section('conversation.js', 'function userNode(', 'function turnClock('), context);
+  vm.runInContext(section('conversation.js', 'function taskResult(', 'function turnClock('), context);
   return { context, sheets, copied, sent, drafts };
 }
 

@@ -230,7 +230,7 @@ test('the slash list filters by name with prefix matches first and templates bef
   const names = text => plain(MC.slashMenu(text, commands)).map(c => c.name);
   assert.deepEqual(names('/').slice(0, 3), ['fix-tests', 'review', 'new']);
   assert.ok(names('/').includes('settings'));
-  assert.deepEqual(names('/re'), ['review', 'rename']);
+  assert.deepEqual(names('/re'), ['review', 'rename', 'children']);
   assert.deepEqual(names('/ss'), ['session', 'sessions']);
   assert.deepEqual(names('/s').slice(0, 3), ['session', 'sessions', 'settings']);
   assert.deepEqual(names('/fix'), ['fix-tests']);
@@ -308,14 +308,17 @@ test('incremental markdown equals a full parse for random splits and keeps finis
   assert.deepEqual(plain(b.blocks), plain(MC.parseMd('other\n\ntext')));
 });
 
-test('a finished turn folds tools and intermediate thinking before the final answer; the running turn does not', () => {
+test('finished runs fold final reasoning separately and a real active turn folds immediately', () => {
   const bl = [ask('go'), said('', 'plan'), tool('a', 'bash'), said('checking'), tool('b', 'read', { state: 'failed' }), said(''), { type: 'user', kind: 'steering', text: 'also', at: 0 }, tool('c', 'edit'), said('Done.', 'final thought'), end('t1'),
-    ask('next'), tool('d', 'bash'), said('working', '', true)];
-  const f = plain(MC.foldTurns(bl, 0, bl.length));
-  assert.equal(f.length, 2);
-  assert.deepEqual(f[0], { key: 'ft1:1', at: 1, last: 4, hidden: [1, 2, 3, 4], tools: 2, failed: 1, ms: 0, added: null, removed: null });
-  assert.deepEqual(f[1], { key: 'ft1:7', at: 7, last: 7, hidden: [7], tools: 1, failed: 0, ms: null, added: null, removed: null });
-  assert.equal(MC.foldText(f[1]), 'Worked');
+    ask('next'), tool('d', 'bash', { turn_id: 'turn' }), said('working', '', true)];
+  const f = plain(MC.foldTurns(bl, 0, bl.length, 'turn'));
+  assert.equal(f.length, 3);
+  assert.deepEqual(f[0], { key: 'ft1:i1', at: 1, last: 4, hidden: [1, 2, 3, 4], tail: null, tools: 2, failed: 1, live: false, ms: 0, added: null, removed: null, latest: null });
+  assert.deepEqual(f[1], { key: 'ft1:i7', at: 7, last: 8, hidden: [7], tail: 8, tools: 1, failed: 0, live: false, ms: 47000, added: null, removed: null, latest: null });
+  assert.equal(MC.foldText(f[1]), 'Worked 47.0 s');
+  assert.deepEqual(f[2].hidden, [11, 12]);
+  assert.equal(MC.foldText(f[2]), 'Working');
+  assert.equal(MC.foldTurns(bl, 0, bl.length).length, 2, 'missing TurnEnd is not proof of an active turn');
   // No answer after the last tool: everything up to the turn end folds.
   const noAnswer = plain(MC.foldTurns([ask('go'), said('first'), tool('a', 'bash'), end('t2', { changes: null })], 0, 4));
   assert.deepEqual(noAnswer[0].hidden, [1, 2]);
@@ -329,13 +332,13 @@ test('worked segments preserve steers and known timestamps without inventing a t
   const steer = at => ({ type: 'user', kind: 'steering', text: 'change direction', at });
   const bl = [ask('go'), tool('a', 'bash'), steer(10000), tool('b', 'bash', { state: 'failed' }), steer(30000), tool('c', 'bash'), said('answer'), end('seg')];
   const folds = MC.foldTurns(bl, 0, bl.length);
-  assert.deepEqual(folds.map(f => [f.hidden, f.tools, f.failed, f.ms]), [[[1], 1, 0, 10000], [[3], 1, 1, 20000], [[5], 1, 0, null]]);
+  assert.deepEqual(folds.map(f => [f.hidden, f.tools, f.failed, f.ms]), [[[1], 1, 0, 10000], [[3], 1, 1, 20000], [[5], 1, 0, 17000]]);
   assert.equal(new Set(folds.map(f => f.key)).size, 3);
   bl.splice(5, 1);
   assert.deepEqual(MC.foldTurns(bl, 0, bl.length).map(f => f.hidden), [[1], [3]]);
   bl[2].at = null;
   assert.deepEqual(MC.foldTurns(bl, 0, bl.length).map(f => f.ms), [null, null]);
-  assert.equal(MC.foldTurns([ask('go'), tool('a', 'bash'), said('answer'), end('plain')], 0, 4)[0].ms, null);
+  assert.equal(MC.foldTurns([ask('go'), tool('a', 'bash'), said('answer'), end('plain')], 0, 4)[0].ms, 47000);
 });
 
 test('consecutive reads and searches group into one row with a count', () => {
@@ -358,17 +361,17 @@ test('find matches messages, answers, thinking, tool targets and output case-ins
     roles: [null, null, { fold: { key: 'fold' }, group: { key: 'group' } }], opened, dirty,
     isOpen: (key, b) => opened.has(key) ? opened.get(key) : key[0] === 't' && b.state === 'failed',
     flush: () => { draws.push([...dirty]); dirty.clear(); }, paintFind() {}, box: {}, NodeFilter: { SHOW_TEXT: 4 },
-    document: { createTreeWalker: () => ({ nextNode: () => false }) },
+    taskResult: () => false, document: { createTreeWalker: () => ({ nextNode: () => false }) },
   };
   vm.runInNewContext(source.slice(source.indexOf('function runFind('), source.indexOf('function findStep(')), context);
   context.runFind();
-  assert.deepEqual([...opened], [['fold', true], ['group', true], ['t' + encodeURIComponent(MC.toolKey(bl[2])), true]]);
-  assert.deepEqual(draws.pop(), [2], 'only the hidden match needs its body redrawn');
+  assert.deepEqual([...opened], [['rturn:1', true], ['fold', true], ['group', true], ['t' + encodeURIComponent(MC.toolKey(bl[2])), true]]);
+  assert.deepEqual(draws.pop(), [1, 2], 'hidden thinking and tool matches need their bodies redrawn');
   context.runFind();
   assert.deepEqual(draws.pop(), [], 'already-visible matches keep their DOM');
   context.roles = []; opened.clear(); bl[2].state = 'failed';
   context.runFind();
-  assert.deepEqual(draws.pop(), [], 'a failed tool already shows its output');
+  assert.deepEqual(draws.pop(), [1], 'a failed tool already shows its output, while thinking still opens');
   assert.equal(opened.get('t' + encodeURIComponent(MC.toolKey(bl[2]))), true, 'the search keeps the tool open if its default later changes');
 });
 

@@ -1,11 +1,11 @@
 'use strict';
 // Cache only this application's public assets. Host credentials and arbitrary requests never enter it.
 const PREFIX = 'minicore-web-';
-const CACHE = PREFIX + '0.1.3';
+const CACHE = PREFIX + '0.1.4';
 const BASE = new URL('./', self.location.href);
 const SHELL = [
   './', './index.html', './app.css', './theme.js', './main.js', './core.js', './ui.js', './net.js', './host.js', './host-state.js', './host-app.js',
-  './sessions.js', './conversation.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
+  './sessions.js', './conversation.js', './tasks.js', './tasks-state.js', './task-observation.js', './tasks.css', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable.png', './apple-touch-icon.png',
 ].map(path => new URL(path, BASE).href);
 const ASSETS = new Set(SHELL);
 

@@ -4,6 +4,7 @@ import test from 'node:test';
 import { rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { browserFixture, login, bootstrap, send, idle } from '../support/browser.mjs';
+import { openWork } from '../support/browser.mjs';
 import { initialAgent } from '../support/host.mjs';
 
 for (const mobile of [false, true]) test(`native retry progress and explicit failure-pause recovery remain usable on ${mobile ? 'mobile' : 'desktop'}`, { timeout: 120000 }, async t => {
@@ -98,6 +99,7 @@ test('tool expansion stays on the original Turn when the provider reuses a ToolC
     (await f.provider.next()).tools([{ id: 'reused-call', name: 'bash', arguments: { command: 'printf second-output' } }]);
     await approval.getByRole('button', { name: 'Allow once', exact: true }).click();
     const continuation = await f.provider.next();
+    await openWork(page);
     const second = page.locator('#blocks .tl').filter({ hasText: 'printf second-output' });
     await second.waitFor();
     assert.equal(await second.locator('.tr:not(.fold)').getAttribute('aria-expanded'), 'false', 'a new Turn must not inherit an old tool expansion');

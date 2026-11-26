@@ -1,6 +1,7 @@
 import * as MC from './core.js';
 import { HostConnection, accessKeyName, loadConfig } from './host.js';
 import { HostApplication } from './host-app.js';
+import { TaskObservation } from './task-observation.js';
 import { statusView } from './host-state.js';
 import { $, clearLastError, closeAll, fill, h, icon, rememberError, showError, spin, toast } from './ui.js';
 
@@ -28,6 +29,12 @@ export function sessionStatus(target) {
   const status = session.state ? statusView(session.state) : session === S.state.session ? turnStatus()
     : { busy: session.status === 'running' || session.status === 'approval', compacting: session.status === 'compacting' };
   return { ...status, available: true };
+}
+export function watchTask(target, onChange) {
+  if (!online()) throw new Error('Not connected');
+  const client = app.client, auth = authSession, ref = app.requireTarget(target, client);
+  return new TaskObservation(client, { host_id: client.info.host_id, host_incarnation: client.info.host_incarnation, ...ref }, onChange,
+    () => client === app.client && auth === authSession);
 }
 export const viewed = () => S.state?.session || S.state?.draft || {};
 export const online = () => app.online;

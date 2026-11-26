@@ -60,11 +60,12 @@ $('tray').addEventListener('click', e => {
       intent(MC.intents.unqueue(id, edit));
     }
   } else if (k === 'discardUnknownDraft') { fillComposer('', []); repaint(); }
-  else if (k.startsWith('discardMessage')) discard(k.slice('discardMessage'.length));
-  else if (k.startsWith('again')) resend(k.slice(5));
-  else if (k.startsWith('edit')) {
-    const operation = S.intents.get(k.slice(4));
-    if (!operation || operation.st !== 'unconfirmed') return;
+  else if (k.startsWith('discardMessage') || k.startsWith('again') || k.startsWith('edit')) {
+    const id = k.startsWith('discardMessage') ? k.slice('discardMessage'.length) : k.startsWith('again') ? k.slice(5) : k.slice(4);
+    const operation = S.intents.get(id);
+    if (!operation || operation.st !== 'unconfirmed' || operation.spec?.taskMessage) return;
+    if (k.startsWith('discardMessage')) return discard(id);
+    if (k.startsWith('again')) return resend(id);
     operation.editToken = newDraftVersion();
     fillComposer(MC.mergeReturned(ta.value, operation.text), [...draftOrigins.filter(origin => origin.id !== operation.id), { id: operation.id, token: operation.editToken }]);
     repaint();
@@ -72,7 +73,7 @@ $('tray').addEventListener('click', e => {
 });
 function renderTray() {
   const q = MC.queueView(S.state.queue, qAll);
-  trayPart({ lost: MC.unconfirmed(S).map(it => [it.id, it.text]), uncertain: draftOrigins.length > 0, q, agentCount: S.state.queue.filter(input => input.source?.kind === 'agent').length, on: operating() });
+  trayPart({ lost: MC.unconfirmed(S).filter(it => !it.spec?.taskMessage).map(it => [it.id, it.text]), uncertain: draftOrigins.length > 0, q, agentCount: S.state.queue.filter(input => input.source?.kind === 'agent').length, on: operating() });
 }
 // The bottom row of the composer: + and the draft's folder and Agent on the left, then the slot (the model as plain text,
 // or Follow-up while a turn runs with text typed) and the primary button, which keeps its place and changes face.
@@ -195,7 +196,7 @@ function submit(kind) {
   if (!text.trim() || sending()) return;
   const c = MC.parseSlash(text, S.state.commands);
   if (c && c.builtin) { ta.value = ''; composerInput(); return builtin(c); }
-  if (c && c.unknown) return toast('Unknown command /' + c.unknown, 'error');
+  if (c && c.unknown) return toast('Unknown command /' + c.unknown + (c.suggestion ? ' · Did you mean /' + c.suggestion + '?' : ''), 'error');
   if (!operating()) return;
   if (draftOrigins.length && !confirm('This draft comes from a message that may already have arrived. Send it again, possibly creating a duplicate?')) return;
   if (intent(kind === 'queue' ? MC.intents.queue(text) : MC.intents.submit(text), undefined,
@@ -220,6 +221,7 @@ function builtin(c) {
     case 'find': return openFind();
     case 'session': return openInfo();
     case 'sessions': return openNav();
+    case 'tasks': case 'children': return actions.tasks?.();
     case 'copy': { const b = [...S.blocks].reverse().find(x => x.type === 'assistant' && x.text); return b ? copyText(b.text) : toast('No answer to copy yet'); }
     case 'settings': return openSettings();
     case 'help': return openHelp();
@@ -349,7 +351,7 @@ export function returned(input_id, text) {
 }
 // Retire only the submitted version; an edited copy keeps its own warned origin.
 export function unconfirmedHome() {
-  for (const it of MC.unconfirmed(S)) retireSubmission(it);
+  for (const it of MC.unconfirmed(S)) if (!it.spec?.taskMessage) retireSubmission(it);
   edits.clear();
 }
 
@@ -405,6 +407,7 @@ function mdToNode(t) {
   if (t.t === 'quote') return h('blockquote', '', t.c.map(mdToNode));
   return h('hr');
 }
+export function markdownNodes(text) { return MC.parseMd(text).map(mdToNode); }
 // The Wrap toggle of a code or output box; the box starts wrapped or not by the setting.
 function wrapButton(box) {
   const w = h('button', { 'aria-pressed': String(prefs.wrap), onclick: () => w.setAttribute('aria-pressed', String(box.classList.toggle('wrap'))) }, icon('wrap', 'xs'), 'Wrap');
@@ -453,6 +456,7 @@ function toolNode(b) {
   const dec = decided.has(identity) && b.state === 'denied' ? 'Denied by this connection' : '';
   return h('div', 'tl', h('button', { class: 'tr' + (f.run ? ' run' : ''), 'data-k': k, 'aria-expanded': String(o) },
     stateIcon(b, f), h('span', 'vb', f.verb), h('span', 'tg', f.target), toolMeta(f), icon('chev', 'xs cv')),
+    b.delegations?.length > 0 && h('button', { class: 'btn sm', onclick: () => actions.tasks?.(b.delegations[0]) }, 'Inspect task'),
     dec && h('div', 'dec', icon('slash', 'xs'), dec), o && toolBody(b, f));
 }
 function thinkNode(b, k, thinking, o) {
@@ -482,7 +486,7 @@ function thinkText(n, text, live) {
   else el.textContent = to;
 }
 function thinkUpdate(asst, b) {
-  const k = 'r' + b.turn_id + ':' + b.response_index, thinking = asst.live && !MC.meaningfulText(b.text), o = isOpen(k, b), sig = MC.meaningfulText(b.reasoning) ? k + thinking + o : '';
+  const k = 'r' + b.turn_id + ':' + b.response_index, thinking = asst.live && !!b.streaming && !MC.meaningfulText(b.text), o = isOpen(k, b), sig = !asst.hideThinking && MC.meaningfulText(b.reasoning) ? k + thinking + o : '';
   if (sig === asst.thinkSig) return sig && thinkText(asst.think, b.reasoning, thinking);
   asst.thinkSig = sig;
   const n = sig ? thinkNode(b, k, thinking, o) : h('div');
@@ -493,21 +497,9 @@ function noteNode(labels) {
   return labels.length ? h('div', { class: 'projection-note', 'data-chrome': 'true', role: 'note' }, labels.map(label => h('div', '', label))) : null;
 }
 function projectionNote(b) { return noteNode(MC.projectionLabels(b)); }
-function asstNode(b, i) {
-  const live = i === liveIdx, n = h('div', 'a'), note = h('div');
-  n._asst = { note: part(note, noteNode), key: b.turn_id + ':' + b.response_index, live, thinkSig: '', md: { cache: null, toks: [], els: [] }, body: h('div', 'md'), think: h('div') };
-  n.append(note, n._asst.think, n._asst.body);
-  updateAsst(n, b);
-  if (!live && MC.meaningfulText(b.text)) n.append(answerActs(b, i));
-  return n;
-}
-function updateAsst(n, b) {
-  const asst = n._asst, m = asst.md, text = MC.meaningfulText(b.text) ? b.text : '';
-  asst.note(MC.projectionLabels(b));
-  n.hidden = MC.quiet(b);
-  n.classList.toggle('thk', !text);
-  thinkUpdate(asst, b);
-  if (m.text === text && m.wrap === prefs.wrap) return;
+function renderMarkdown(body, m, text, beforeChange = () => {}) {
+  if (m.text === text && m.wrap === prefs.wrap) return false;
+  beforeChange();
   m.text = text; m.wrap = prefs.wrap;
   const r = MC.mdInc(m.cache, text);
   m.cache = r.cache;
@@ -515,9 +507,29 @@ function updateAsst(n, b) {
   while (k < m.toks.length && k < r.blocks.length && m.toks[k] === r.blocks[k]) k++;
   for (let j = m.els.length - 1; j >= k; j--) m.els[j].remove();
   m.els.length = k; m.toks = r.blocks;
-  if (asst.caret) asst.caret.remove();
-  for (let j = k; j < r.blocks.length; j++) { const e = mdToNode(r.blocks[j]); asst.body.append(e); m.els.push(e); }
-  asst.body.hidden = !text;
+  for (let j = k; j < r.blocks.length; j++) { const e = mdToNode(r.blocks[j]); body.append(e); m.els.push(e); }
+  body.hidden = !text;
+  return true;
+}
+export function markdownInto(host, text) {
+  const m = host._markdown || (host._markdown = { cache: null, toks: [], els: [] });
+  renderMarkdown(host, m, text);
+}
+function asstNode(b, i, { hideThinking = false, separateNote = false } = {}) {
+  const live = i === liveIdx, n = h('div', 'a'), note = h('div');
+  n._asst = { note: part(note, noteNode), key: b.turn_id + ':' + b.response_index, live, hideThinking, separateNote, thinkSig: '', md: { cache: null, toks: [], els: [] }, body: h('div', 'md'), think: h('div') };
+  n.append(note, n._asst.think, n._asst.body);
+  updateAsst(n, b);
+  if (!live && MC.meaningfulText(b.text)) n.append(answerActs(b, i));
+  return n;
+}
+function updateAsst(n, b) {
+  const asst = n._asst, m = asst.md, text = MC.meaningfulText(b.text) ? b.text : '';
+  asst.note(asst.separateNote ? [] : MC.projectionLabels(b));
+  n.hidden = MC.quiet(b);
+  n.classList.toggle('thk', !text);
+  thinkUpdate(asst, b);
+  if (!renderMarkdown(asst.body, m, text, () => { if (asst.caret) asst.caret.remove(); })) return;
   asst.caret = asst.live && text ? caretInto(asst.body) : null;
 }
 function answerActs(b, i) {
@@ -528,14 +540,21 @@ function answerActs(b, i) {
   const at = S.blocks[j] && S.blocks[j].type === 'turn_end' && turnClock(j);
   return h('div', 'acts', c, s, at && h('time', '', stampAt(at)));
 }
+function taskResult(b) {
+  const sender = b.source?.kind === 'agent' && b.source.source;
+  return sender?.agent_id && sender?.session_id && b.agent_id && b.session_id && b.delegations?.find(d => d.completion
+    && d.parent?.agent_id === b.agent_id && d.parent?.session_id === b.session_id
+    && d.child?.agent_id === sender.agent_id && d.child?.session_id === sender.session_id);
+}
 function userNode(b, i) {
-  const k = 'u' + i, lines = b.text.split('\n').length, long = lines > 12 || b.text.length > 900, o = isOpen(k), sender = b.source?.kind === 'agent' && b.source.source;
+  const k = 'u' + i, task = taskResult(b), long = !task && (b.text.length > 900 || b.text.split('\n').length > 12), o = isOpen(k), sender = b.source?.kind === 'agent' && b.source.source;
   const more = h('button', { class: 'ib', 'aria-label': 'Message actions', 'aria-haspopup': 'dialog', onclick: () => userActions(b) }, icon('more', 'sm'));
   const n = h('div', { class: 'u' + (b.kind === 'steering' ? ' steer' : ''), 'data-source': b.source?.kind },
-    sender ? h('div', { class: 'ulbl', title: 'Agent ' + sender.agent_id + ' · Session ' + sender.session_id }, 'Agent input · ' + sender.session_id.slice(0, 8))
+    sender ? h('div', { class: 'ulbl', title: 'Agent ' + sender.agent_id + ' · Session ' + sender.session_id }, 'Agent input' + (sender.session_id ? ' · ' + sender.session_id.slice(0, 8) : ''))
       : b.kind === 'steering' && h('div', 'ulbl', icon('steer', 'xs'), 'Steer'),
-    h('div', { class: 'bubble' + (long && !o ? ' clip' : '') }, b.text),
-    h('div', 'acts', long && h('button', { class: 'more2', 'data-k': k }, o ? 'Show less' : 'Show more'),
+    h('div', { class: 'bubble' + (!task && long && !o ? ' clip' : '') }, task && !o ? 'Task result received' : b.text),
+    h('div', 'acts', task && h('button', { class: 'btn sm', onclick: () => actions.tasks?.(task) }, 'Tasks'),
+      (task || long) && h('button', { class: 'more2', 'data-k': k }, task ? (o ? 'Hide message' : 'Show message') : o ? 'Show less' : 'Show more'),
       b.at && h('time', '', stampAt(b.at)), more));
   n.addEventListener('contextmenu', e => { if (!hover.matches) { e.preventDefault(); userActions(b); } });
   return n;
@@ -568,11 +587,11 @@ function failureNode(head, f, i) {
     o && f.diagnostics.length > 0 && h('dl', 'kv', f.diagnostics.map(([label, value]) => [h('dt', '', label), h('dd', '', value)])),
     (f.message || f.diagnostics.length || act) && h('div', 'facts', (f.message || f.diagnostics.length) && h('button', { class: 'more2', 'data-k': k, hidden: !(o || f.multiline || f.diagnostics.length), 'aria-expanded': String(o) }, o ? 'Show less' : 'Show full message'), copy, act));
 }
-function blockNode(b, i) {
+function blockNode(b, i, options = {}) {
   switch (b.type) {
     case 'user': return userNode(b, i);
-    case 'assistant': return asstNode(b, i);
-    case 'tool': return MC.projectionLabels(b).length ? h('div', '', projectionNote(b), toolNode(b)) : toolNode(b);
+    case 'assistant': return asstNode(b, i, options);
+    case 'tool': return !options.separateNote && MC.projectionLabels(b).length ? h('div', '', projectionNote(b), toolNode(b)) : toolNode(b);
     case 'turn_end': {
       const t = MC.turnEnd(b, turnClock(i), tz()), f = t.failure;
       const head = h('div', 'te' + (t.ok ? '' : ' bad'), icon(t.ok ? 'check' : 'warn', 'xs'), h('span', 'oc', t.parts[0]), f && f.ids && h('span', 'fid', f.ids),
@@ -591,26 +610,53 @@ function blockNode(b, i) {
   }
 }
 function renderBlock(b, i) {
-  const n = blockNode(b, i), r = roles[i - lo];
+  const r = roles[i - lo], f = r?.fold, g = r?.group, folded = f && !isOpen(f.key), groupOpen = g && isOpen(g.key);
+  const hiddenStep = !!(folded && i !== f.tail);
+  // A closed work group mounts no hidden Markdown or tool body. Opening it is
+  // explicit; subsequent deltas update the mounted assistant in place.
+  const n = hiddenStep ? h('div', b.type === 'assistant' ? 'a' : 'tl')
+    : blockNode(b, i, { separateNote: !!f, hideThinking: !!(folded && i === f.tail) });
   let wrap = n;
   if (r) {
-    const f = r.fold, g = r.group, folded = f && !isOpen(f.key), groupOpen = g && isOpen(g.key);
     const rows = [f && i === f.at && foldRow(f, !folded), g && i === g.head && !folded && groupRow(g, groupOpen)];
-    wrap = h('div', n.className, rows, n, f && !folded && i === f.last && h('button', { class: 'tr fold', 'data-k': f.key + 'h', 'data-tg': f.key },
+    const notice = f && h('div');
+    wrap = h('div', n.className, notice, rows, n, f && !folded && i === f.last && h('button', { class: 'tr fold', 'data-k': f.key + 'h', 'data-tg': f.key },
       h('span', 'si', icon('chevu', 'sm')), h('span', 'vb', 'Hide')));
     n.className = '';
-    n.hidden = n.hidden || !!folded || !!(g && !groupOpen);
-    wrap.hidden = n.hidden && !kids(rows).length && !(f && !folded && i === f.last);
+    n.hidden = n.hidden || hiddenStep || !!(g && !groupOpen);
+    const chrome = !!kids(rows).length || !!(f && !folded && i === f.last);
+    const updateNotice = f && part(notice, noteNode);
+    wrap._syncNotice = labels => { if (updateNotice) updateNotice(labels); wrap.hidden = n.hidden && !chrome && !labels.length; };
+    wrap._syncNotice(f ? MC.projectionLabels(b) : []);
+    wrap._asstChild = n._asst && n;
+    wrap._foldHidden = hiddenStep;
+    wrap._foldRow = f && i === f.at ? rows[0] : null;
+    wrap._foldSig = wrap._foldRow && foldSig(f, !folded);
   }
+  wrap._roleSig = r?.sig || '';
   wrap.classList.add('b');
   if (i >= liveFrom) wrap.classList.add('live');
   wrap.dataset.i = i;
   return wrap;
 }
 function foldRow(f, open) {
-  return h('button', { class: 'tr fold', 'data-k': f.key, 'aria-expanded': String(open) },
-    h('span', 'si', icon('layers', 'sm')), h('span', 'vb', MC.foldText(f)), h('span', 'tg', MC.plural(f.tools, 'tool')),
+  const latest = f.live && f.latest, detail = latest && [latest.kind === 'thinking' ? 'Thinking' : latest.kind === 'text' ? 'Response' : 'Tool', latest.text].filter(Boolean).join(' · ');
+  return h('button', { class: 'tr fold' + (latest?.run ? ' run' : ''), 'data-k': f.key, 'aria-expanded': String(open) },
+    latest?.run ? h('span', 'si run', spin('sm')) : h('span', 'si', icon('layers', 'sm')), h('span', 'vb', MC.foldText(f)), h('span', 'tg', MC.plural(f.tools, 'tool') + (!open && detail ? ' · ' + detail : '')),
     toolMeta({ added: f.added, removed: f.removed, dur: '', exit: f.failed ? f.failed + ' failed' : '', note: '' }), icon('chev', 'xs cv'));
+}
+const foldSig = (f, open) => JSON.stringify([open, f.live, f.ms, f.tools, f.failed, f.added, f.removed, f.latest]);
+function syncFoldRow(wrap, f) {
+  if (!wrap._foldRow || !f) return;
+  const open = isOpen(f.key), sig = foldSig(f, open);
+  if (sig === wrap._foldSig) return;
+  // Keep the summary button (and its focus/anchor) while replacing only its
+  // bounded preview. Do not recreate the adjacent streaming Markdown tree.
+  const fresh = foldRow(f, open), row = wrap._foldRow;
+  row.className = fresh.className;
+  row.setAttribute('aria-expanded', String(open));
+  row.replaceChildren(...fresh.childNodes);
+  wrap._foldSig = sig;
 }
 function groupRow(g, open) {
   const last = S.blocks[g.members[g.members.length - 1]];
@@ -621,16 +667,19 @@ function groupRow(g, open) {
 let roles = [];
 function relayout() {
   const bl = S.blocks, next = [];
-  for (const f of MC.foldTurns(bl, lo, hi)) {
-    f.sig = JSON.stringify([f.key, f.at, f.last, isOpen(f.key), f.tools, f.failed]);
+  const activeTurn = S.state.status.busy ? S.state.status.turn_id : null;
+  for (const f of MC.foldTurns(bl, lo, hi, activeTurn)) {
     for (const j of f.hidden) (next[j - lo] = next[j - lo] || {}).fold = f;
+    if (f.tail != null) (next[f.tail - lo] = next[f.tail - lo] || {}).fold = f;
   }
   for (const g of MC.groupTools(bl, lo, hi)) {
-    g.sig = JSON.stringify([g.key, g.head, g.label, g.run, isOpen(g.key), g.members.length]);
     for (const j of g.members) (next[j - lo] = next[j - lo] || {}).group = g;
   }
   for (let k = 0; k < Math.max(next.length, roles.length); k++) {
-    if (next[k]?.fold?.sig !== roles[k]?.fold?.sig || next[k]?.group?.sig !== roles[k]?.group?.sig) dirty.add(lo + k);
+    const r = next[k], i = lo + k, f = r?.fold, g = r?.group;
+    if (r) r.sig = JSON.stringify([f && [f.key, isOpen(f.key), i === f.at, i === f.last, i === f.tail],
+      g && [g.key, isOpen(g.key), i === g.head, i === g.head && [g.label, g.run, g.members.length, bl[g.members[g.members.length - 1]].detail]]]);
+    if ((r?.sig || '') !== (roles[k]?.sig || '') || (nodes[k]?._roleSig || '') !== (r?.sig || '')) dirty.add(i);
   }
   roles = next;
 }
@@ -641,7 +690,7 @@ function place(n, old) {
 }
 // Moves the mounted window to [newLo, newHi): blocks that left it unmount, older blocks that entered render at the top.
 function mountWindow(newLo, newHi) {
-  while (lo + nodes.length > newHi) nodes.pop().remove();
+  while (nodes.length && lo + nodes.length > newHi) nodes.pop().remove();
   while (lo < newLo && nodes.length) { nodes.shift().remove(); lo++; }
   if (!nodes.length) lo = newLo;
   if (lo > newLo) {
@@ -671,9 +720,14 @@ function flush() {
   if (lo !== lo0) roles = [];
   relayout();
   for (let i = lo; i < hi; i++) {
-    if (!dirty.has(i) && nodes[i - lo]) continue;
-    const old = nodes[i - lo], b = bl[i];
-    if (old && old._asst && !roles[i - lo] && b.type === 'assistant' && old._asst.key === b.turn_id + ':' + b.response_index && old._asst.live === (i === liveIdx)) { updateAsst(old, b); continue; }
+    const old = nodes[i - lo], b = bl[i], role = roles[i - lo];
+    if (old) syncFoldRow(old, role?.fold);
+    if (!dirty.has(i) && old) continue;
+    const sameRole = old && old._roleSig === (role?.sig || ''), asst = old && (old._asst ? old : old._asstChild);
+    if (sameRole && old._foldHidden) { old._syncNotice(MC.projectionLabels(b)); continue; }
+    if (sameRole && asst && b.type === 'assistant' && asst._asst.key === b.turn_id + ':' + b.response_index && asst._asst.live === (i === liveIdx)) {
+      updateAsst(asst, b); if (old._syncNotice) old._syncNotice(MC.projectionLabels(b)); continue;
+    }
     const x = renderBlock(b, i);
     if (!old) box.append(x);
     place(x, old);
@@ -719,6 +773,26 @@ export function toLatest() {
   if (!was) schedule();
   log.scrollTop = log.scrollHeight;
   showJump(false);
+}
+// Only navigate to an actually loaded dispatch with the original parent and
+// Turn identities. History cursors belong to Host and are never guessed here.
+export function gotoTaskOrigin(association) {
+  const parent = association?.parent, origin = association?.origin, session = S.state?.session;
+  const i = parent && origin && session?.agent_id === parent.agent_id && session.id === parent.session_id
+    ? S.blocks.findIndex(b => b.type === 'tool' && b.agent_id === parent.agent_id && b.session_id === parent.session_id
+      && b.turn_id === origin.turn_id && b.tool_call_id === origin.tool_call_id) : -1;
+  if (i == null || i < 0) { toast('Load earlier history to find this dispatch'); return false; }
+  anchor = null; stick = false;
+  if (i < lo || i >= hi) {
+    pinned = false; win = MC.WINDOW; hi = Math.min(S.blocks.length, i + Math.ceil(win / 2));
+  }
+  flush();
+  const r = roles[i - lo];
+  if (r?.fold) opened.set(r.fold.key, true);
+  if (r?.group) opened.set(r.group.key, true);
+  dirty.add(i); flush();
+  nodes[i - lo]?.scrollIntoView({ block: 'center' });
+  return true;
 }
 const topPart = part($('top'), x => x && loadEarlierBtn(x[0]));
 export function renderTop() {
@@ -789,6 +863,8 @@ function runFind() {
     if (r && r.fold) open(r.fold.key);
     if (r && r.group) open(r.group.key);
     if (b.type === 'tool' && !b.detail.toLowerCase().includes(q)) open('t' + encodeURIComponent(MC.toolKey(b)));
+    if (b.type === 'assistant' && b.reasoning?.toLowerCase().includes(q)) open('r' + b.turn_id + ':' + b.response_index);
+    if (b.type === 'user' && taskResult(b)) open('u' + i);
   }
   flush();
   if (q) {

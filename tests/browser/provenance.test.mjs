@@ -11,6 +11,9 @@ async function checkAgentMessage(f, notification, screenshot) {
   const row = page.locator('#blocks .u[data-source="agent"]');
   await row.waitFor({ state: 'visible' });
   assert.equal(await row.count(), 1);
+  assert.equal(await row.locator('.bubble').textContent(), 'Task result received');
+  await row.getByRole('button', { name: 'Show message', exact: true }).click();
+  await row.locator('.bubble').getByText(notification.input.text, { exact: true }).waitFor();
   assert.equal(await row.locator('.bubble').textContent(), notification.input.text, 'display keeps the exact native child result');
   assert.equal(await row.locator('.ulbl').textContent(), 'Agent input · ' + source.source.session_id.slice(0, 8));
   assert.equal(await row.locator('.ulbl').getAttribute('title'), 'Agent ' + source.source.agent_id + ' · Session ' + source.source.session_id);

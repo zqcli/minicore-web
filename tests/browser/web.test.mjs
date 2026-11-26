@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { browserFixture, login, bootstrap, send, idle, menu } from '../support/browser.mjs';
+import { browserFixture, login, bootstrap, send, idle, menu, openWork } from '../support/browser.mjs';
 
 test('desktop UI bootstraps, streams, approves real tools, renames and restores read-only history', { timeout: 90000 }, async t => {
   const f = await browserFixture(t), { page } = f;
@@ -13,6 +13,7 @@ test('desktop UI bootstraps, streams, approves real tools, renames and restores 
     const model = await f.provider.next();
     model.delta('Checking the request', 'reasoning_content');
     model.delta('## Migrated UI\n\n你好🙂');
+    await openWork(page);
     await page.locator('#blocks').getByText('你好🙂', { exact: true }).waitFor();
     model.finish('\n\n- Native WSS\n- Existing styles\n');
     await idle(page);
@@ -88,6 +89,7 @@ test('mobile layout keeps directory creation, streaming and drawer controls usab
     const model = await f.provider.next();
     assert.match(JSON.stringify(model.body.messages), /Review a mobile file\.md carefully/);
     model.delta('手机端迁移成功🙂');
+    await openWork(page);
     await page.locator('#blocks').getByText('手机端迁移成功🙂', { exact: true }).waitFor();
     model.finish();
     await idle(page);

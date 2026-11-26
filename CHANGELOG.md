@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.4 — Unreleased
+
+- Align live Working/settled Worked groups with TUI user-run boundaries, including
+  final reasoning, bounded latest-step previews and search expansion.
+- Add a searchable desktop/mobile Async Tasks workspace backed by native
+  delegation associations, independently observed child conversations and
+  isolated child drafts with explicit steer/follow-up and uncertain-send review.
+- Preserve association metadata through live state and canonical history; expose
+  task dispatch/navigation links and compact only reliably linked completion
+  notices while retaining exact source, Copy, Find and export content.
+- Expose distinct native pause/load/unload/close controls with original-target,
+  read-only and save-work guards; keep close separate from confirmed deletion.
+- Filter workspace changes and refresh both lists and diffs without accepting
+  obsolete asynchronous results or retargeting an open panel.
+- Guard likely single-line slash typos with arguments without clearing drafts
+  or auto-correcting; preserve literal paths and multi-line prompts.
+- Keep unconfirmed child messages out of the parent composer, retain old-instance
+  messages for inspection and recover baseline output independently of history
+  failures; coalesce in-flight tool reads and preserve failed-refresh content.
+- Keep Host pinned to 0.12.11; no adjacent TUI/Host changes or unpublished
+  byte-zero retry protocol assumptions are imported.
+
 ## 0.1.3 — Unreleased
 
 - Expose paused scheduling after a failed Turn with an explicit original-Session

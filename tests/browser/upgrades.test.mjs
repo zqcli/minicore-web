@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { browserFixture, login, bootstrap, send, idle, menu } from '../support/browser.mjs';
+import { browserFixture, login, bootstrap, send, idle, menu, openWork } from '../support/browser.mjs';
 import { initialAgent } from '../support/host.mjs';
 
 async function renamed(page, text) {
@@ -36,6 +36,7 @@ test('browser preserves Responses reasoning parts and complete historical upstre
     const model = await f.provider.next();
     model.reasoning([['Preparing ', 'verification'], [], ['第二部分🙂']]);
     model.reasoning([['Another ', 'item']]);
+    await openWork(page);
     await page.locator('#blocks .tk').click();
     const expected = 'Preparing verification\n第二部分🙂\nAnother item';
     await page.waitForFunction(text => document.querySelector('#blocks .rsn')?.textContent === text, expected);
@@ -58,6 +59,7 @@ test('browser preserves Responses reasoning parts and complete historical upstre
     await page.locator('#blocks').getByText('Original diagnostic tail.', { exact: false }).waitFor();
     const rendered = await page.locator('#blocks').innerText();
     for (const line of cause.split('\n')) assert.ok(rendered.includes(line));
+    await openWork(page, 'Worked');
     await page.locator('#blocks .tk').click();
     assert.equal(await page.locator('#blocks .rsn').textContent(), expected);
     assert.equal(f.provider.bodies.length, 2, 'reload does not replay business requests');

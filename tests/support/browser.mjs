@@ -50,3 +50,11 @@ export async function menu(page, name) {
   await page.locator('#moreb').click();
   await page.getByRole('dialog').last().getByRole('button', { name, exact: true }).click();
 }
+
+// Work starts folded from its first native step; tests explicitly open the
+// group before asserting the unchanged full content inside it.
+export async function openWork(page, label = 'Working') {
+  const group = page.locator('#blocks .fold').filter({ hasText: label }).last();
+  await group.waitFor({ state: 'visible' });
+  if (await group.getAttribute('aria-expanded') === 'false') await group.click();
+}

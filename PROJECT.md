@@ -1,5 +1,44 @@
 # MiniCore Web
 
+## 0.1.4 TUI parity — local implementation
+
+- 2026-11-26: compare the current TUI 0.12.12–0.12.14 working-tree UI with
+  Web `dev` at `2ba2b9b`. Preserve Web's three existing unpushed commits and all
+  adjacent dirty TUI/Host work. Keep Host 0.12.11 / SPEC 4.11.6 pinned to
+  `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`; real WSS confirms its existing
+  native associations support this Web-only implementation.
+- Add immediate Working/Worked groups; preserve final answer/reasoning semantics,
+  incremental Markdown, search, bounded previews and visible recovery notices.
+- Retain native delegation metadata and add a searchable responsive Tasks
+  workspace with independent child observation/history, stable native selection,
+  isolated versioned child drafts, original-target steer/follow-up, approval
+  navigation and explicit unknown-acceptance handling. Internal completion text
+  is compact only when parent and child/source match; exact original content and
+  source remain available through existing actions, Find and export.
+- Add distinct original-target pause/load/unload/close controls (not synthetic
+  completion or delete), filtered/refreshed Changes, captured Context and native
+  parent navigation. Guard likely slash-command typos with arguments locally;
+  preserve literal paths and multiline prompts.
+- Red/green regressions expose dropped live/canonical delegation metadata,
+  placeholder tool arguments overriding canonical calls, closed child recovery
+  notices, and native save ownership after an idle Turn. Independent review also
+  exercises incarnation changes with unconfirmed task messages, coalesced tool
+  reads, failed history alongside readable baseline output and nonempty failed
+  refreshes; each is corrected with a regression, not a business replay.
+- Three disjoint implementation sessions and an independent review session were
+  explicitly requested with `cus-resp/gpt-6.1-terra`, `max` reasoning; these are
+  requested settings, not independent runtime attestation. The coordinator
+  owns integration, specification, real-Host/browser acceptance and delivery.
+- Baseline: 42 module/import checks, 177 unit/UI cases, 12 actual TLS/WSS
+  integration tests and 12 Chromium scenarios pass. Final commands, results,
+  full feature matrix, screenshot paths and intentional limits are recorded in
+  [the TUI/Web parity report](docs/tui-web-parity.md).
+- Build/package/About/static-cache metadata is 0.1.4 with no new dependency.
+  No push, tag, deployment, production restart or data-root change is performed.
+  The controlled model fixture is not an external-provider validation; Safari,
+  physical mobile IME and remote CI are not claimed.
+
+
 ## 0.1.3 native controls and identity adaptation — verified local delivery
 
 - 2026-11-26: inspect Web `dev` at local `59d461b`, including its existing

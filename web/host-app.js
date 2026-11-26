@@ -423,10 +423,11 @@ export class HostApplication {
       operation.operation = { kind: 'session.compact', operation_id };
       return { receipt: await client.call('session.compact', { target: ref, operation_id }) };
     }
-    if (kind === 'resume') {
-      operation.operation = { kind: 'session.resume', operation_id };
+    if (['resume', 'pause', 'load', 'unload', 'close_session'].includes(kind)) {
+      const method = kind === 'close_session' ? 'session.close' : 'session.' + kind;
+      operation.operation = { kind: method, operation_id };
       const original = { ...client.info, ...target, ...ref };
-      const receipt = operation.receipt = await client.call('session.resume', { target: ref, operation_id });
+      const receipt = operation.receipt = await client.call(method, { target: ref, operation_id });
       await this.observeAfter(async () => {
         const snapshot = await client.call('session.state', { target: ref });
         if (this.client !== client) return;

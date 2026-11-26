@@ -24,14 +24,77 @@ export function sessionTarget(session = S.state.session) {
   if (!session) return null;
   return { host_id: S.state.host?.host_id, host_incarnation: S.state.host?.host_incarnation, agent_id: session.agent_id, session_id: session.id };
 }
-export function canResumeSession(target) {
+const sessionControlPending = () => ['pause', 'resume', 'load', 'unload', 'close_session'].some(pendingKind);
+const hasOwnedWork = value => Array.isArray(value) ? value.length > 0 : !!value;
+function unloadReason(target) {
+  const session = targetSession(target), state = session?.state || session, status = sessionStatus(target);
+  const owned = Object.entries(state?.owned_work || {});
+  if (state?.saving || state?.metadata_saving || owned.some(([key, value]) => /sav(e|ing)/i.test(key) && hasOwnedWork(value))) return 'Saving in progress';
+  if (status.busy || status.compacting || status.loading || state?.preparing || hasOwnedWork(state?.pending_interactions) || owned.some(([, value]) => hasOwnedWork(value))) return 'Waiting for Session work to settle';
+  return '';
+}
+function canControlSession(kind, target) {
   const session = targetSession(target), status = sessionStatus(target);
   const lifecycle = session?.state?.lifecycle ?? session?.lifecycle;
-  return !!session && !!status.available && !!(status.paused || status.block_reason) && !['closing', 'closed'].includes(lifecycle) && operating() && !pendingKind('resume');
+  return !!session && !!status.available && !['closing', 'closed'].includes(lifecycle) && operating() && !sessionControlPending()
+    && (kind !== 'pause' || !status.paused) && (kind !== 'unload' || !unloadReason(target));
+}
+export function canResumeSession(target) {
+  const session = targetSession(target), status = sessionStatus(target);
+  return !!session && !!(status.paused || status.block_reason) && canControlSession('resume', target);
 }
 export function resumeSession(target) {
   if (!canResumeSession(target)) return false;
   return intent({ ...MC.intents.resume(), target });
+}
+function controlSession(kind, target) {
+  if (!canControlSession(kind, target)) return false;
+  return intent({ kind, target });
+}
+function closeSession(target) {
+  if (!canControlSession('close_session', target)) return;
+  const session = targetSession(target);
+  const o = {
+    title: 'Close “' + MC.titled(session.title) + '”?', label: 'Close session', needsOnline: true,
+    text: 'Session ' + target.session_id + ' · Agent ' + target.agent_id + '. Closing is not deletion; history remains readable. The Host determines the outcome of queued inputs and active work.',
+    busy: false, err: '', disabled: () => !canControlSession('close_session', target),
+  };
+  o.ok = m => {
+    if (o.busy || !canControlSession('close_session', target)) return;
+    o.err = '';
+    if (intent({ kind: 'close_session', target }, a => {
+      o.busy = false;
+      if (a.ok) { m.close(); toast('Close request accepted; waiting for Host state'); }
+      else { o.err = MC.errorText(a.error); m.refresh(); }
+    })) o.busy = true;
+    m.refresh();
+  };
+  confirmSheet(o);
+}
+function sessionControlRows(m, target) {
+  const status = sessionStatus(target);
+  return [
+    (status.paused || status.block_reason) && menuRow(m, 'retry', 'Resume session', () => resumeSession(target), { disabled: !canResumeSession(target) }),
+    menuRow(m, 'hand', 'Pause session', () => controlSession('pause', target), { disabled: !canControlSession('pause', target) }),
+    menuRow(m, 'down', 'Load session', () => controlSession('load', target), { disabled: !canControlSession('load', target) }),
+    menuRow(m, 'up', 'Unload session', () => controlSession('unload', target), { disabled: !canControlSession('unload', target), sub: unloadReason(target) }),
+    menuRow(m, 'logout', 'Close session', () => closeSession(target), { disabled: !canControlSession('close_session', target) }),
+  ];
+}
+function parentSessionTarget(target) {
+  const parent = targetSession(target)?.state?.delegation?.parent;
+  if (typeof parent?.agent_id !== 'string' || !parent.agent_id.trim() || typeof parent.session_id !== 'string' || !parent.session_id.trim()
+    || (parent.agent_id === target.agent_id && parent.session_id === target.session_id)) return null;
+  return { host_id: target.host_id, host_incarnation: target.host_incarnation, agent_id: parent.agent_id, session_id: parent.session_id };
+}
+function parentSessionRow(m, target) {
+  const parent = parentSessionTarget(target);
+  if (!parent) return null;
+  return menuRow(m, 'up', 'Parent session', () => {
+    const current = parentSessionTarget(target);
+    if (!online() || pendingKind('open_session') || !current || current.agent_id !== parent.agent_id || current.session_id !== parent.session_id) return;
+    intent({ ...MC.intents.openSession(parent.session_id), target: parent });
+  }, { disabled: !online() || pendingKind('open_session') });
 }
 const approvalModes = [['Ask', 'ask'], ['Automatic', 'auto'], ['Read only', 'read_only']];
 export function openSettings() {
@@ -59,7 +122,7 @@ export function openSettings() {
           h('button', { class: 'row flat', disabled: !lastError(), onclick: openLastError }, icon('warn', 'ri'), rowText('Last error', 'View the most recent error in this tab'))),
         h('h3', 'sec2', 'About'), h('div', 'list',
           h('div', 'row flat', rowText('Host'), h('span', 'val', HOST)),
-          h('div', 'row flat', rowText('MiniCore Web'), h('span', 'val', '0.1.3')),
+          h('div', 'row flat', rowText('MiniCore Web'), h('span', 'val', '0.1.4')),
           inst === 'prompt' && h('button', { class: 'row flat', onclick: installApp }, icon('down', 'ri'), rowText('Install app', 'Open MiniCore from your home screen')),
           inst === 'ios' && h('div', 'row flat', icon('share', 'ri'), rowText('Install app', 'Share → Add to Home Screen'),
             h('button', { class: 'ib s', 'aria-label': 'Dismiss', onclick: () => { localStorage.setItem('minicore.installHint', '1'); refreshSheets(); } }, icon('x', 'sm')))),
@@ -93,30 +156,77 @@ export function openModel() {
   });
 }
 
-export function openChanges() {
-  const target = sessionTarget();
-  const c = { files: null, branch: null, truncated: false, err: '', path: null, diff: null, wrap: prefs.wrap, busy: false };
-  const load = () => { c.busy = true; c.err = ''; m.refresh(); ask({ ...MC.queries.changes(), target }, r => { c.busy = false; if (r.ok) Object.assign(c, r.data); else c.err = MC.errorText(r.error); m.refresh(); }); };
-  const file = change => { const path = change.path; c.path = path; c.diff = null; c.err = ''; m.refresh(); ask({ ...MC.queries.diff(path, change), target }, r => { if (c.path !== path) return; if (r.ok) c.diff = r.data; else c.err = MC.errorText(r.error); m.refresh(); }); };
-  const back = h('button', { class: 'ib', 'aria-label': 'All changes', onclick: () => { c.path = null; m.refresh(); } }, icon('chev', 'flip'));
+export function openChanges(target = sessionTarget()) {
+  if (target && typeof target.preventDefault === 'function') target = sessionTarget();
+  if (!target?.agent_id || !target.session_id) return;
+  target = { ...target };
+  const c = { files: null, branch: null, truncated: false, err: '', notice: '', filter: '', path: null, change: null, diff: null, wrap: prefs.wrap, busy: false };
+  let listRequest = 0, diffRequest = 0, closed = false;
+  const file = change => {
+    const request = ++diffRequest, path = change.path;
+    c.path = path; c.change = change; c.diff = null; c.err = ''; c.notice = ''; m.refresh();
+    ask({ ...MC.queries.diff(path, change), target }, r => {
+      if (closed || request !== diffRequest) return;
+      if (r.ok) c.diff = r.data; else c.err = MC.errorText(r.error);
+      m.refresh();
+    });
+  };
+  const load = () => {
+    if (c.busy || !online() || closed) return;
+    const request = ++listRequest;
+    ++diffRequest; c.busy = true; c.err = ''; c.notice = '';
+    if (c.path) c.diff = null;
+    m.refresh();
+    ask({ ...MC.queries.changes(), target }, r => {
+      if (closed || request !== listRequest) return;
+      c.busy = false;
+      if (!r.ok) { c.err = MC.errorText(r.error); m.refresh(); return; }
+      Object.assign(c, r.data);
+      if (c.path) {
+        const same = f => f.path === c.path && JSON.stringify(f.change_ref) === JSON.stringify(c.change?.change_ref);
+        const selected = c.files.find(same) || c.files.find(f => f.path === c.path);
+        if (selected) { file(selected); return; }
+        c.path = null; c.change = null; c.diff = null;
+        c.notice = 'The selected file is no longer in the refreshed changes.';
+      }
+      m.refresh();
+    });
+  };
+  const rows = () => {
+    if (!c.files.length) return h('div', 'muted', 'No changes in this workspace');
+    const query = c.filter.trim().toLowerCase(), files = c.files.filter(f => f.path.toLowerCase().includes(query));
+    if (!files.length) return h('div', 'muted', 'No matching changed files');
+    return h('div', 'list', files.map(f => {
+      const [l, cls] = MC.changeStatus(f.status), dir = f.path.slice(0, -MC.basename(f.path).length);
+      return h('button', { class: 'row flat', 'data-k': f.path, 'aria-label': f.status + ' ' + f.path, onclick: () => file(f) }, h('span', 'st ' + cls, l),
+        rowText(MC.basename(f.path), dir, true), icon('chev', 'sm ri'));
+    }));
+  };
+  const back = h('button', { class: 'ib', 'aria-label': 'All changes', onclick: () => { ++diffRequest; c.path = null; c.change = null; c.diff = null; c.err = ''; m.refresh(); } }, icon('chev', 'flip'));
   const m = sheet({
-    key: 'changes', cls: 'full', side: true, deps: () => [c, online()],
+    // Filtering updates only the list, so unrelated renders do not replace the focused input.
+    key: 'changes', cls: 'full', side: true, deps: () => [c.files, c.branch, c.truncated, c.err, c.notice, c.path, c.change, c.diff, c.wrap, c.busy, online()],
     head: hid => [c.path && back, h('h2', { id: hid }, c.path ? h('span', 'mono', MC.basename(c.path)) : 'Changes',
       h('span', 'sub2', c.path ? c.path : [c.branch, c.files && MC.plural(c.files.length, 'file')].filter(Boolean).join(' · '))),
-      !c.path && h('button', { class: 'ib', 'aria-label': 'Refresh', disabled: c.busy, onclick: load }, c.busy ? spin() : icon('retry'))],
+      h('button', { class: 'ib', 'aria-label': 'Refresh', disabled: c.busy || !online(), onclick: load }, c.busy ? spin() : icon('retry'))],
     body: () => {
       if (c.err) return errBox(c.err);
       if (c.path) return c.diff ? [h('div', 'tbar', h('button', { 'aria-pressed': String(c.wrap), onclick: () => { c.wrap = !c.wrap; m.refresh(); } }, icon('wrap', 'xs'), 'Wrap'),
-        c.diff.truncated && h('span', 'hint', 'Diff truncated')), diffView(MC.parseDiff(c.diff.lines.join('\n')).map(f => ({ ...f, path: f.path || c.path })), c.wrap)] : loading('Loading diff…');
+        c.diff.truncated && h('span', 'hint', 'Diff truncated')),
+        c.diff.binary && h('p', 'hint', 'Binary file: the diff is not shown.'),
+        c.diff.stale && h('p', 'hint', 'This diff may be stale. Refresh changes to check the workspace.'),
+        c.diff.versions_refreshed && h('p', 'hint', 'File versions were refreshed while reading this diff.'),
+        diffView(MC.parseDiff(c.diff.lines.join('\n')).map(f => ({ ...f, path: f.path || c.path })), c.wrap)] : loading('Loading diff…');
       if (!c.files) return loading('Loading changes…');
-      if (!c.files.length) return h('div', 'muted', 'No changes in this workspace');
-      return [h('div', 'list', c.files.map(f => { const [l, cls] = MC.changeStatus(f.status), dir = f.path.slice(0, -MC.basename(f.path).length);
-        return h('button', { class: 'row flat', 'data-k': f.path, 'aria-label': f.status + ' ' + f.path, onclick: () => file(f) }, h('span', 'st ' + cls, l),
-          rowText(MC.basename(f.path), dir, true), icon('chev', 'sm ri')); })),
+      return [c.notice && h('p', { class: 'hint', role: 'status' }, c.notice),
+        h('input', { class: 'tf', type: 'search', value: c.filter, 'data-k': 'changes-filter', 'aria-label': 'Filter changed files', placeholder: 'Filter changed files', autocomplete: 'off',
+          oninput: e => { c.filter = e.target.value; const list = m.el.querySelector('[data-changes-list]'); if (list) fill(list, rows()); } }),
+        h('div', { 'data-changes-list': '', 'aria-live': 'polite' }, rows()),
         c.truncated && h('p', 'hint mt8', 'The Host returned a partial change list.')];
     },
+    onClose: () => { closed = true; ++listRequest; ++diffRequest; },
   });
-  pull(m, () => { if (!c.path) load(); });
+  pull(m, load);
   load();
 }
 function pull(m, fn) {
@@ -125,8 +235,10 @@ function pull(m, fn) {
   b.addEventListener('touchstart', e => { y0 = b.scrollTop <= 0 ? e.touches[0].clientY : null; }, { passive: true });
   b.addEventListener('touchend', e => { if (y0 != null && e.changedTouches[0].clientY - y0 > 80) fn(); y0 = null; });
 }
-export function openContext() {
-  const target = sessionTarget();
+export function openContext(target = sessionTarget()) {
+  if (target && typeof target.preventDefault === 'function') target = sessionTarget();
+  if (!target?.agent_id || !target.session_id) return;
+  target = { ...target };
   const c = { d: null, err: '', loading: false };
   const revision = () => { const state = targetSession(target)?.state; return JSON.stringify([online(), state?.controller_revision, state?.load_id, state?.runner_revision]); };
   let observed = revision(), again = false;
@@ -209,7 +321,8 @@ const KEYS = [['Esc', 'Close the top sheet or stop the turn'], ['Enter', 'Send, 
   ['⌘/Ctrl K', 'Commands and prompts'], ['⌘/Ctrl F', 'Find in session'], ['⌘/Ctrl ⇧ F', 'Search sessions'], ['Alt ↑ ↓', 'Previous or next session'], ['Y N', 'Allow once or deny an approval'], ['End', 'Jump to the latest message'], ['?', 'This help']];
 export function openHelp() {
   sheet({ key: 'help', cls: 'dialog', title: 'Keyboard shortcuts', body: () => [h('dl', 'kv keys', KEYS.map(([k, d]) => [h('dt', '', h('kbd', '', k)), h('dd', '', d)])),
-    h('p', 'hint', 'Paused or blocked Sessions keep new messages queued. Use Resume session in the status strip or Session menu to explicitly restore scheduling; Host blockers may still need attention.')] });
+    h('p', 'hint', 'Pause session stops queue consumption without cancelling the current Turn. Stopping a Turn preserves queued inputs but does not pause scheduling; pause first if they must wait. Resume session explicitly restores scheduling when the Host permits it.'),
+    h('p', 'hint', 'Load and unload do not mean resume or close. Close is separate from delete; the Host determines the outcome of queued inputs and active work. Blocked Sessions may need attention before resuming.')] });
 }
 
 export function openApprovals() {
@@ -392,11 +505,11 @@ function sessionActions(id) {
   const target = sessionTarget(x);
   sheet({
     key: 'actions', cls: 'dialog', title: MC.titled(x.title), sub: MC.tilde(x.workspace),
-    deps: () => [online(), operating(), sessionStatus(target), targetSession(target)?.current, pendingKind('resume')],
+    deps: () => [online(), operating(), sessionStatus(target), targetSession(target)?.state, targetSession(target)?.current, sessionControlPending()],
     body: m => h('div', 'list',
       !targetSession(target)?.current && menuRow(m, 'open', 'Open', () => openLive(id), { focus: true, disabled: !online() || !targetSession(target) }),
       pinRow(m, id),
-      (sessionStatus(target).paused || sessionStatus(target).block_reason) && menuRow(m, 'retry', 'Resume session', () => resumeSession(target), { disabled: !canResumeSession(target) }),
+      sessionControlRows(m, target),
       menuRow(m, 'edit', 'Rename', () => rename(id), { focus: targetSession(target)?.current, disabled: !operating() || !targetSession(target) }),
       menuRow(m, 'copy', 'Copy session id', () => copyText(id)),
       menuRow(m, 'trash', 'Delete session', () => remove(id), { cls: 'bad', disabled: !operating() || !targetSession(target) })),
@@ -444,10 +557,11 @@ export function openSessionMenu() {
   const target = sessionTarget(s);
   sheet({
     key: 'menu', cls: 'dialog', title: MC.titled(s.title), sub: MC.tilde(s.workspace),
-    deps: () => [online(), operating(), sessionStatus(target), pendingKind('resume')],
+    deps: () => [online(), operating(), sessionStatus(target), targetSession(target)?.state, sessionControlPending(), pendingKind('open_session')],
     body: m => h('div', 'list',
-      pinRow(m, s.id), (sessionStatus(target).paused || sessionStatus(target).block_reason) && menuRow(m, 'retry', 'Resume session', () => resumeSession(target), { disabled: !canResumeSession(target) }),
-      menuRow(m, 'edit', 'Rename', () => rename(s.id), { disabled: !operating() || !targetSession(target) }), menuRow(m, 'diff', 'Changes', openChanges, { disabled: !online() || !targetSession(target) }), menuRow(m, 'gauge', 'Context', openContext, { disabled: !online() || !targetSession(target) }),
+      pinRow(m, s.id), parentSessionRow(m, target), sessionControlRows(m, target),
+      menuRow(m, 'edit', 'Rename', () => rename(s.id), { disabled: !operating() || !targetSession(target) }), menuRow(m, 'diff', 'Changes', () => openChanges(target), { disabled: !online() || !targetSession(target) }), menuRow(m, 'gauge', 'Context', () => openContext(target), { disabled: !online() || !targetSession(target) }),
+      menuRow(m, 'tabs', 'Tasks', () => actions.tasks?.(), { disabled: !online() || !targetSession(target) }),
       menuRow(m, 'layers', 'Compact now', () => compactNow(null, target), { disabled: !operating() || !sessionStatus(target).available || sessionStatus(target).busy || sessionStatus(target).compacting }), menuRow(m, 'search', 'Find in session', () => actions.find()), menuRow(m, 'info', 'Session info', openInfo),
       menuRow(m, 'copy', 'Copy session id', () => copyText(s.id)), menuRow(m, 'share', 'Share or export', exportSession, { sub: 'Currently loaded transcript' }),
       menuRow(m, 'trash', 'Delete session', () => remove(s.id), { cls: 'bad', disabled: !operating() || !targetSession(target) })),

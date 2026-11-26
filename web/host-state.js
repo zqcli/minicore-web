@@ -1,4 +1,5 @@
 import { OutputBuffer, sourceKey } from './host.js';
+import { mergeDelegations } from './tasks-state.js';
 
 export const sessionKey = s => JSON.stringify([s.host_id, s.host_incarnation, s.agent_id, s.session_id]);
 export const sessionTarget = s => ({ agent_id: s.agent_id, session_id: s.session_id });
@@ -148,14 +149,15 @@ export class SessionObservation {
       this.tools.set(key, { ...toolBlock(s, d.name, d.arguments), ...old, ...s, input: toolBlock(s, d.name, d.arguments).input, detail: toolBlock(s, d.name, d.arguments).detail, state: old?.state || 'running' }); this.stampOrder(key);
     } else if (event.kind === 'toolcall.state') {
       const key = toolKey(s), old = this.tools.get(key);
-      if (!old || old.load_id !== s.load_id || d.runner_revision >= (old.runner_revision ?? -1)) this.tools.set(key, { ...toolBlock(s, d.name), ...old, ...s, runner_revision: d.runner_revision, response_index: d.response_index, state: d.state === 'finished' ? (['success', 'input_provided'].includes(d.outcome) ? 'completed' : d.outcome || 'finished') : d.state, progress: d.progress });
+      if (JSON.stringify(old?.delegations) !== JSON.stringify(d.delegations)) this.structureDirty = true;
+      if (!old || old.load_id !== s.load_id || d.runner_revision >= (old.runner_revision ?? -1)) this.tools.set(key, { ...toolBlock(s, d.name), ...old, ...s, runner_revision: d.runner_revision, response_index: d.response_index, state: d.state === 'finished' ? (['success', 'input_provided'].includes(d.outcome) ? 'completed' : d.outcome || 'finished') : d.state, progress: d.progress, delegations: d.delegations || [] });
       this.stampOrder(key);
     } else if (event.kind === 'toolcall.output.delta') {
       this.buffer(s, d.channel).add(s, d); this.stampOrder(toolKey(s));
     } else if (event.kind === 'toolcall.finished') {
       const key = toolKey(s), old = this.tools.get(key);
-      if (old) this.tools.set(key, resultTool(old, d.result));
-      this.history.set(d.history_position, { position: d.history_position, recorded_at: d.recorded_at, turn_id: event.turn_id, kind: 'tool_result', tool_call_id: event.tool_call_id, name: old?.name || '', result: d.result });
+      if (old) this.tools.set(key, resultTool({ ...old, delegations: d.delegations || old.delegations || [] }, d.result));
+      this.history.set(d.history_position, { position: d.history_position, recorded_at: d.recorded_at, turn_id: event.turn_id, kind: 'tool_result', tool_call_id: event.tool_call_id, name: old?.name || '', result: d.result, delegations: d.delegations || old?.delegations || [] });
       for (const p of d.output_positions) this.buffer(s, p.channel, p.end).finish(p.end);
     }
     return true;
@@ -166,12 +168,14 @@ export class SessionObservation {
     if (old && old.load_id === snapshot.load_id && old.runner_revision > d.runner_revision) return false;
     let block = { ...toolBlock(snapshot, d.name, d.arguments), ...d, ...source(snapshot) };
     if (d.result) block = resultTool(block, d.result);
-    this.tools.set(key, block); this.stampOrder(key); return true;
+    this.tools.set(key, block); this.structureDirty = true; this.stampOrder(key); return true;
   }
-  outputBlock(key, original) {
+  outputBlock(key, original, canonical = false) {
     if (original.type === 'tool' && original.result) return original;
     const native = original.type === 'tool' ? this.tools.get(key) : this.models.get(key);
     let block = native ? { ...original, ...native } : original;
+    if (canonical && original.type === 'tool') block = { ...block, name: original.name,
+      arguments: original.arguments, input: original.input, detail: original.detail };
     const matching = [...(this.outputSources.get(sourceKey(block))?.values() || [])];
     for (const buffer of matching) {
       if (block.type === 'assistant') {
@@ -197,7 +201,7 @@ export class SessionObservation {
         if (index == null) continue;
         const before = this.blocks[index];
         if (this.canonicalKeys?.has(key) && before.type === 'assistant') continue;
-        const after = this.outputBlock(key, before);
+        const after = this.outputBlock(key, before, this.canonicalKeys?.has(key));
         if (!sameBlock(before, after)) { this.blocks[index] = after; dirty.push(index); }
       }
       this.dirtyKeys.clear(); return { blocks: this.blocks, dirty };
@@ -207,7 +211,7 @@ export class SessionObservation {
     const add = (key, block) => { used.add(key); list.push([key, block]); return list.length - 1; };
     for (const record of [...this.history.values()].sort((a, b) => a.position - b.position)) {
       const s = { ...this.identity, ...source(record) }, common = { ...s, history_position: record.position, at: time(record.received_at || record.recorded_at) };
-      if (record.kind === 'user') add('history:' + record.position, { ...common, type: 'user', text: record.text, source: record.source, in_reply_to: record.in_reply_to, kind: record.mode === 'steer' ? 'steering' : 'message', message_id: record.message_id });
+      if (record.kind === 'user') add('history:' + record.position, { ...common, type: 'user', text: record.text, source: record.source, in_reply_to: record.in_reply_to, kind: record.mode === 'steer' ? 'steering' : 'message', message_id: record.message_id, delegations: record.delegations || [] });
       else if (record.kind === 'assistant' || record.kind === 'partial') {
         const response = record.response || record.partial, key = s.turn_id != null && s.response_index != null ? modelKey(s) : 'history:' + record.position;
         let cached = this.recordCache.get(record.position);
@@ -215,10 +219,15 @@ export class SessionObservation {
         add(key, cached.block);
         for (const p of response.content) if (p.type === 'tool_call') {
           const call = p.data, ts = { ...s, tool_call_id: call.tool_call_id }, tk = toolKey(ts);
-          toolAt.set(tk, add(tk, this.outputBlock(tk, { ...toolBlock(ts, call.name, call.arguments), ...this.tools.get(tk) })));
+          const canonical = toolBlock(ts, call.name, call.arguments);
+          // State-only events carry no arguments. Keep their live status and
+          // associations, but never let placeholder metadata erase the call.
+          toolAt.set(tk, add(tk, this.outputBlock(tk, { ...canonical, ...this.tools.get(tk),
+            name: canonical.name, arguments: canonical.arguments, input: canonical.input, detail: canonical.detail }, true)));
         }
       } else if (record.kind === 'tool_result') {
-        const key = toolKey(record), at = toolAt.get(key), block = resultTool(at == null ? toolBlock({ ...s, tool_call_id: record.tool_call_id }, record.name) : list[at][1], record.result);
+        const key = toolKey(record), at = toolAt.get(key), original = at == null ? { ...toolBlock({ ...s, tool_call_id: record.tool_call_id }, record.name), ...this.tools.get(key) } : list[at][1];
+        const block = resultTool({ ...original, delegations: mergeDelegations(original.delegations || [], record.delegations || []) }, record.result);
         if (at == null) toolAt.set(key, add(key, { ...block, history_position: record.position })); else list[at][1] = { ...block, history_position: record.position };
       } else if (record.kind === 'turn_finished') {
         const turn = this.turns.get(record.turn_id), fault = turn?.fault;

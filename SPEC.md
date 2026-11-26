@@ -1,6 +1,6 @@
 # MiniCore Web specification
 
-Design baseline: **0.1.3, 2026-11-26**. This document specifies the independent
+Design baseline: **0.1.4, 2026-11-26**. This document specifies the independent
 browser client. The matching backend is **MiniCore Host 0.12.11 / SPEC 4.11.6**,
 fixed source `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`.
 
@@ -178,6 +178,61 @@ fixed source `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`.
   browser-owned local preferences. First-Agent preview includes actual configured
   Agent instructions as well as Role instructions, without synthesizing either.
 
+### TUI parity: work, asynchronous tasks and Session controls
+
+- Fold current work from its first thinking/text/tool step into `Working`, one
+  run per user instruction. Agent-origin inputs never split runs. On completion,
+  keep only the final answer body outside `Worked`; its reasoning stays inside.
+  Keep failures, partial-output and recovery notices accessible, preserve reader
+  anchors and search expansion, and do not keep finished thinking spinning.
+- `Tasks` is a searchable browser workspace, not an execution registry. Discover
+  associations from native `delegations` metadata on tool states/history/inputs
+  and the child's native `session.state.delegation`. Never parse a tool result's
+  JSON or a message's text to invent a child link. Key each task by Host,
+  incarnation, parent, origin, child and first task MessageId. Reusing a child
+  Session does not merge two delegations.
+- A dispatch receipt is not child completion. Derive urgency from the matching
+  child's actual interaction/blocking/running facts; settled outcomes come only
+  from native association `completion`. An idle or missing child with no settled
+  association is pending/unknown, not successful. Old history without association
+  metadata remains unlinked. State for a newer task must not animate an old one.
+- Keep parent flow compact. Native delegated completion inputs may be presented
+  as a small task link instead of internal result JSON; exact source/body remain
+  available through details, Copy, Find and loaded-content export. Other Agent
+  messages keep their existing provenance and presentation.
+- Tasks preserves the parent view/draft. The selected child uses its own native
+  subscription, UTF-8 output repair and fixed-window opaque-cursor history,
+  without loading/resuming execution. Close obsolete subscriptions on selection,
+  panel close, sign out or connection replacement; late reads never install into
+  a replacement preview. Missing/released content stays explicitly unavailable.
+  Baseline output repair is independent of history reads; coalesce tool metadata
+  demand arriving during an in-flight read rather than dropping newer state.
+  A failed refresh retains same-source observed content, explicitly noncanonical,
+  including when a partial new baseline is nonempty. Successful canonical history
+  replaces that retained view even if independent metadata/output reads fail;
+  a failed earlier read cannot treat concurrent live growth as an older page.
+- The Tasks composer has isolated per-child drafts. Send/steer and follow-up
+  capture the child's full native address, respect operation rights and retain
+  uncertain acceptance without automatic resend. Parent navigation cannot
+  retarget writes or erase another draft. Unconfirmed task messages from a prior
+  incarnation remain inspectable/copyable/discardable at their original address;
+  they cannot be silently retargeted or resent. Open child/return to parent use explicit
+  navigation. Approval review may open the actual child Session.
+- Expose explicit pause/resume, load/unload and close as distinct Session actions;
+  cancellation preserves queues and deletion remains separately confirmed.
+  Receipts trigger observations, not fabricated completion. Read-only/closed,
+  stale-host and pending-action guards apply to captured targets.
+- Likely misspelled single-line slash commands, including arguments, are refused
+  locally with a candidate suggestion and the draft retained. Do not silently
+  correct or execute them; paths, nonmatching sentences and multiline prompts
+  retain literal submission behavior.
+- Changes supports path filtering and explicit refresh from both list and diff.
+  A captured panel keeps its original Session across navigation. Replace obsolete
+  async diff reads only by request identity, not by filename equality alone.
+- Retain browser/mobile controls rather than terminal escape sequences. Keep the
+  stable Host 0.12.11 pin: unpublished TUI byte-zero stream-reset behavior is not
+  a versioned Web transport contract and is not inferred from a replayed range.
+
 ## 7. Authentication and caches
 
 Host access keys stay in endpoint-scoped tab session storage and are cleared on
@@ -202,6 +257,9 @@ The cache version changes with the Web release. Closing a tab does not stop Host
 | Reconnect permission | Current native operation grant, not the previous rendered grant, guards writes during delayed initialization. |
 | Native controls | Failure-paused and auto-scheduling blocked Sessions queue without executing, then an explicit original-target resume rechecks repaired dependencies and consumes once; read-only/hard blockers remain honest; current-Turn retry progress appears and clears. |
 | Tool identity | Repeated ToolCallId in distinct Turns retains independent expansion, search opening, approval lookup and denial decoration; output reads reject ambiguous or mismatched sources. |
+| Live work | First thinking/text/tool step, user steer boundaries, Agent input continuity, final reasoning, thinking-only Turns, failures/recovery, incremental Markdown and reader anchors. |
+| Tasks | Native state/tool/history anchors, stable task keys for reused children, actual completion, independent child observation and opaque-cursor paging, original-target messages and isolated versioned drafts, read-only/uncertain actions, desktop/mobile navigation and unavailable history. |
+| Session controls and changes | Pause is not cancel, load is not resume, unload waits for execution/save ownership, close retains history; captured menus, path filtering and refreshed same-path diffs reject obsolete reads. |
 | Existing contracts | Static build, unit regressions, real Host WSS owners, storage/local tools, approvals, queues, cancellation, configuration, history, read-only/recovery and static-only PWA caching. |
 
 Use controllable model/tool boundaries only where explicitly labelled. Prefer
