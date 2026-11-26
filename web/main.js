@@ -1,7 +1,7 @@
 import * as MC from './core.js';
-import { openTasks, renderTasks, resetTasks } from './tasks.js';
+import { isTasksOpen, openTasks, renderTasks, resetTasks, toggleTasks } from './tasks.js';
 import { closePriMenu, followEnd, gotoTaskOrigin, openFind, markDirty, onNewSession, openPlus, renderDock, renderEmpty, renderTop, resetTranscript, returned, returnedToDraft, schedule, settleSubmission, stop, syncApproval, toLatest, unconfirmedHome, unqueueRefused } from './conversation.js';
-import { S, bind, boot, handshake, isMain, pump, repaint, turnStatus, viewed, wake } from './net.js';
+import { S, bind, boot, handshake, isMain, online, operating, pump, repaint, turnStatus, viewed, wake } from './net.js';
 import { buildNav, clearFailed, clearPending, closeNav, modelSettled, onNotice, openHelp, openInfo, openLive, openNav, openNew, openSessionMenu, renderAttention, renderBanners, renderNav, sessionEvent, settle, stepSession, syncTick } from './sessions.js';
 import { $, actions, announce, h, inField, keepAwake, notify, reduced, refreshSheets, rememberError, set, showError, toast, topModal, topPanel } from './ui.js';
 
@@ -68,6 +68,12 @@ function renderBar() {
   } else if (!badge && old) old.remove();
   m.setAttribute('aria-label', badge ? 'Sessions, ' + MC.plural(badge, 'session') + ' need you' : 'Sessions');
   set($('moreb'), 'disabled', !s.session);
+  const dot = $('cdotbar');
+  if (dot) {
+    dot.hidden = false;
+    dot.className = 'cdotbar ' + (!online() ? 'off' : operating() ? 'ok' : 'ro');
+    dot.title = !online() ? 'Reconnecting…' : operating() ? 'Connected · can operate' : 'Connected · read only';
+  }
 }
 $('log').addEventListener('scroll', () => $('bar').classList.toggle('edge', $('log').scrollTop > 4), { passive: true });
 $('title').addEventListener('click', () => {
@@ -78,6 +84,7 @@ $('title').addEventListener('click', () => {
 });
 $('title').addEventListener('dblclick', () => $('log').scrollTo({ top: 0 }));
 $('menu').addEventListener('click', openNav);
+$('tasksb')?.addEventListener('click', () => openTasks());
 $('newb').addEventListener('click', () => openNew());
 $('moreb').addEventListener('click', openSessionMenu);
 
@@ -112,6 +119,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (mod && !e.shiftKey && !e.altKey && k === 'b' && (!m || isTasksOpen())) { e.preventDefault(); toggleTasks(); return; }
   if (!m && mod && k === 'k') { e.preventDefault(); openPlus(); return; }
   if (!m && mod && e.shiftKey && k === 'f') { e.preventDefault(); openNav(); return; }
   if (!m && mod && k === 'f' && S.state.session) { e.preventDefault(); openFind(); return; }

@@ -96,7 +96,7 @@ function parentSessionRow(m, target) {
     intent({ ...MC.intents.openSession(parent.session_id), target: parent });
   }, { disabled: !online() || pendingKind('open_session') });
 }
-const approvalModes = [['Ask', 'ask'], ['Automatic', 'auto'], ['Read only', 'read_only']];
+const approvalModes = [['Ask', 'ask'], ['Automatic', 'auto']];
 export function openSettings() {
   sheet({
     key: 'settings', cls: 'full', title: 'Settings',
@@ -457,7 +457,7 @@ export function renderNav() {
   const lay = MC.sessionLayout(s.sessions, query, frozen, pins), searching = query.trim() !== '', now = hostNow();
   if (nav.classList.contains('on') || navLook || nav.contains(document.activeElement)) frozen = lay.order;
   // Only a workspace group marks recent sessions, and not the open one: the others already stand out and that one is in front.
-  const row = recent => x => [x.id, x.title, x.workspace, x.current, x.live && x.status, x.unseen, MC.relTime(Date.parse(x.updated_at), now, tz()), failed.has(x.id), recent && !x.current && MC.recent(x, now), x.agent_id];
+  const row = recent => x => [x.id, x.title, x.workspace, x.current, x.live && x.status, x.unseen, MC.relTime(Date.parse(x.updated_at), now, tz()), failed.has(x.id), recent && !x.current && MC.recent(x, now), x.agent_id, !!x.state?.delegation];
   listPart({
     groups: lay.groups.map(g => {
       const v = MC.groupRows(g.items, g.level < 3 || searching || moreWs.has(g.ws));
@@ -479,16 +479,16 @@ function renderList(l) {
     !g.closed && g.hidden > 0 && h('button', { class: 'gmore', 'data-k': 'x' + encodeURIComponent(g.ws) }, 'Show ' + g.hidden + ' more')]);
 }
 // Rows of Needs you and Running show no time; the ones in Pinned have no folder header, so theirs is in the tooltip.
-function sessionRow([id, title, ws, current, status, unseen, rel, bad, recent, agent], pinned, inPins) {
+function sessionRow([id, title, ws, current, status, unseen, rel, bad, recent, agent, delegated], pinned, inPins) {
   const shape = status === 'approval' ? h('span', { class: 'sst warn', title: 'Needs you' }, icon('hand', 'sm'))
     : status === 'running' || status === 'compacting' ? h('span', 'sst', spin('sm'))
     : bad ? h('span', { class: 'sst er', title: 'Last turn failed' }, icon('alert', 'sm'))
-    : unseen ? h('span', { class: 'sst', title: 'New result' }, h('i', 'ndot'))
+    : unseen ? h('span', 'sst', h('i', 'ndot'))
     : recent ? h('span', { class: 'sst', title: MC.finishedText(rel) }, h('i', 'rdot')) : h('span', 'sst');
-  return h('div', 'srow' + (current ? ' cur' : ''), h('button', {
+  return h('div', 'srow' + (current ? ' cur' : '') + (delegated ? ' child' : ''), h('button', {
     class: 'sopen', 'data-k': 's' + id, 'aria-current': current ? 'page' : null, title: MC.titled(title) + (inPins ? '\n' + MC.tilde(ws) : ''),
     'aria-label': MC.titled(title) + ', Session ' + id + (agent ? ', Agent ' + agent : '') + ', ' + MC.basename(ws) + (status === 'approval' ? ', needs you' : status === 'running' ? ', running' : recent ? ', ' + MC.finishedText(rel) : ''),
-  }, pendingRow === id ? h('span', 'sst', spin('sm')) : shape, rowText(MC.titled(title)), h('span', { class: 'sid', title: id, 'aria-hidden': 'true' }, id.slice(0, 8)), h('span', 'stime' + (pinned ? ' workspace' : '') + (recent ? ' recent' : ''), rel)),
+  }, pendingRow === id ? h('span', 'sst', spin('sm')) : shape, delegated && h('span', { class: 'subtag', 'aria-hidden': 'true' }, 'sub'), rowText(MC.titled(title)), h('span', { class: 'sid', title: id, 'aria-hidden': 'true' }, id.slice(0, 8)), h('span', 'stime' + (pinned ? ' workspace' : '') + (recent ? ' recent' : ''), rel)),
   h('button', { class: 'ib more', 'data-k': 'm' + id, 'aria-label': 'Actions for ' + MC.titled(title) + ', Session ' + id, 'aria-haspopup': 'dialog' }, icon('more')));
 }
 (() => {

@@ -8,6 +8,13 @@ import { $, actions, copyText, fill, h, icon, prefs, sheet, showError, spin } fr
 // its native subscription; it never installs the child into the parent view.
 const PAGE = 120;
 const priorities = { needs_input: 0, running: 1, failed: 2, pending: 3, completed: 4, cancelled: 5, unavailable: 6 };
+const FILTER_TABS = [
+  ['all', 'All'],
+  ['needs_input', 'Input'],
+  ['running', 'Running'],
+  ['failed', 'Failed'],
+  ['completed', 'Done'],
+];
 const drafts = new Map();
 let panel = null, entry = null;
 
@@ -33,6 +40,11 @@ const labelOf = row => {
   const preview = MC.boundedPreview(label, { maxLines: 1, maxChars: 160 });
   return preview.text + (preview.truncated ? '…' : '');
 };
+const growComposer = el => {
+  if (!el?.style) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(el.scrollHeight || 40, 160) + 'px';
+};
 
 function faultNode(ctx, key, text, className = 'tasks-error') {
   const preview = MC.boundedPreview(text, { maxLines: 3, maxChars: 2048 });
@@ -51,9 +63,10 @@ function faultNode(ctx, key, text, className = 'tasks-error') {
     h('button', { class: 'btn sm', onclick: () => copyText(text) }, 'Copy error')));
 }
 
-function orderedRows(rows, filter) {
+function orderedRows(rows, filter, statusFilter = 'all') {
   const query = filter.trim().toLocaleLowerCase();
   return rows.map((row, index) => ({ row, index })).filter(({ row }) => {
+    if (statusFilter && statusFilter !== 'all' && row.status !== statusFilter) return false;
     if (!query) return true;
     const a = row.association || {}, t = row.target || {};
     return [row.title, row.agentName, row.status, row.label, t.agent_id, t.session_id, a.task_message_id, a.origin?.turn_id, a.origin?.tool_call_id]
@@ -174,9 +187,6 @@ function selectTask(ctx, key, showDetail = false) {
       blocks = blocks.filter(block => matchesTarget(block, target));
       data = { ...data, error: [data.error && errorText(data.error), 'Child preview contained a different source'].filter(Boolean).join(' · ') };
     }
-    // A new baseline may contain live output before its history read finishes.
-    // Keep the preceding view until canonical replacement succeeds, combining
-    // same-source updates without treating a different Load as the same record.
     const canonicalReady = data.historyReady === true && !wrongSource;
     if (canonicalReady) ctx.refreshBackup = null;
     if (!canonicalReady && !ctx.refreshBackup && data.loading && !ctx.view?.loading && ctx.view?.blocks?.length) ctx.refreshBackup = ctx.view.blocks.slice();
@@ -201,8 +211,6 @@ function selectTask(ctx, key, showDetail = false) {
     ctx.view = { ...ctx.view, loading: false, error };
     ctx.viewVersion++;
   }
-  // A new child has a different draft and reading position, but the parent and
-  // every other child retain theirs.
   ctx.reading.scrollTop = 0;
   paint(ctx);
 }
@@ -265,8 +273,6 @@ function invokeViewer(ctx, method) {
       if (!active(ctx) || ctx.generation !== generation || ctx.selected !== key) return;
       if (method === 'loadOlder' && ctx.pageRequest) {
         const request = ctx.pageRequest, length = ctx.view?.blocks?.length || 0, added = length - request.length;
-        // Live output can arrive while history is in flight. Only the settled
-        // read, not an arbitrary callback, moves the visible page.
         if (result !== false && added > 0) ctx.end = Math.min(length, Math.max(PAGE, request.end + added - PAGE));
         ctx.pageRequest = null; ctx.viewVersion++; paint(ctx);
       } else paintMeta(ctx);
@@ -295,28 +301,48 @@ function blockIdentity(block, index) {
     stable ? null : index]);
 }
 
-function previewBlock(ctx, block, index) {
+function previewBlock(ctx, block, index, row) {
   const note = MC.projectionLabels(block), key = blockIdentity(block, index);
   const notes = note.length ? h('div', { class: 'tasks-note', role: 'note' }, note.map(text => h('div', '', text))) : null;
   let content = null;
   if (block.type === 'user') {
-    const sender = block.source?.kind === 'agent' ? 'Agent input' : 'You';
-    content = h('div', 'tasks-message', h('div', 'tasks-who', sender), h('div', 'tasks-user-text', block.text || ''));
+    const sender = block.source?.kind === 'agent' ? 'Task prompt' : 'You';
+    const text = block.text || '';
+    const duplicatesTitle = index === 0 && block.source?.kind === 'agent' && row?.title && text.trim() === row.title.trim();
+    if (duplicatesTitle) {
+      const foldKey = 'prompt:' + key, expanded = !!ctx.openFolds.get(foldKey);
+      content = h('details', { class: 'tasks-prompt-fold', open: expanded, ontoggle: event => ctx.openFolds.set(foldKey, event.currentTarget.open) },
+        h('summary', '', icon('info', 'xs'), h('span', 'tasks-prompt-lbl', 'Task prompt'), icon('chev', 'xs cv')),
+        h('div', 'tasks-user-text', text));
+    } else {
+      content = h('div', 'tasks-message' + (block.source?.kind === 'agent' ? ' agent' : ' you'),
+        h('div', 'tasks-who', sender), h('div', 'tasks-user-text', text));
+    }
   } else if (block.type === 'tool') {
     const toolKey = 'tool:' + key, expanded = ctx.openFolds.has(toolKey) ? ctx.openFolds.get(toolKey) : block.state === 'failed';
     const output = MC.toolOutput(block), preview = MC.boundedPreview(output, { maxLines: 40, maxChars: 8192, tail: true });
     const input = block.input || '', inputPreview = MC.boundedPreview(input, { maxLines: 40, maxChars: 8192 });
-    content = h('details', { class: 'tasks-tool', open: expanded, ontoggle: event => ctx.openFolds.set(toolKey, event.currentTarget.open) },
-      h('summary', '', [block.name || 'Tool', block.detail || '', block.state || ''].filter(Boolean).join(' · ')),
-      input && h('pre', 'tasks-pre', inputPreview.text), inputPreview.truncated && h('div', 'tasks-note', 'Arguments preview truncated'),
-      inputPreview.truncated && h('button', { class: 'btn sm', onclick: () => copyText(input) }, 'Copy arguments'),
-      output && h('pre', 'tasks-pre', preview.text),
-      preview.truncated && h('div', 'tasks-note', 'Output preview truncated'),
-      block.truncated && h('div', 'tasks-note', 'Observed output is incomplete'),
-      output && h('button', { class: 'btn sm', onclick: () => copyText(output) }, 'Copy output'));
+    const state = block.state || '';
+    const stateClass = state === 'failed' ? 'er' : state === 'running' || state === 'pending' ? 'run' : state === 'completed' ? 'ok' : '';
+    content = h('details', { class: 'tasks-tool ' + stateClass, open: expanded, ontoggle: event => ctx.openFolds.set(toolKey, event.currentTarget.open) },
+      h('summary', '',
+        h('span', 'tasks-tool-ic ' + stateClass, state === 'failed' ? icon('alert', 'xs') : state === 'completed' ? icon('check', 'xs') : icon('tool', 'xs')),
+        h('span', 'tasks-tool-name', block.name || 'Tool'),
+        block.detail && h('span', 'tasks-tool-detail', block.detail),
+        state && h('span', 'tasks-tool-state ' + stateClass, state),
+        icon('chev', 'xs cv')),
+      h('div', 'tasks-tool-body',
+        input && h('pre', 'tasks-pre', inputPreview.text), inputPreview.truncated && h('div', 'tasks-note', 'Arguments preview truncated'),
+        inputPreview.truncated && h('button', { class: 'btn sm', onclick: () => copyText(input) }, 'Copy arguments'),
+        output && h('pre', 'tasks-pre', preview.text),
+        preview.truncated && h('div', 'tasks-note', 'Output preview truncated'),
+        block.truncated && h('div', 'tasks-note', 'Observed output is incomplete'),
+        output && h('div', 'tasks-tool-actions', h('button', { class: 'btn sm', onclick: () => copyText(output) }, icon('copy', 'xs'), 'Copy output'))));
   } else if (block.type === 'turn_end') {
     const fault = block.failure?.message || block.reason;
-    content = h('div', { class: 'tasks-end' + (block.outcome === 'failed' ? ' failed' : '') }, block.outcome || 'Turn ended', fault && faultNode(ctx, 'turn:' + key, errorText(fault)));
+    const ok = block.outcome !== 'failed' && block.outcome !== 'cancelled';
+    content = h('div', { class: 'tasks-end' + (block.outcome === 'failed' ? ' failed' : '') },
+      icon(ok ? 'check' : 'warn', 'xs'), h('span', '', block.outcome || 'Turn ended'), fault && faultNode(ctx, 'turn:' + key, errorText(fault)));
   } else if (block.type === 'compaction') {
     content = h('div', 'tasks-note', 'Context compacted', block.summary && h('pre', 'tasks-pre', block.summary));
   }
@@ -328,8 +354,8 @@ function assistantRecord(ctx, key) {
   const notes = h('div', { class: 'tasks-note', role: 'note' }), thinkingKey = 'thinking:' + key;
   const reasoning = h('pre', 'tasks-pre');
   const expanded = ctx.openFolds.has(thinkingKey) ? ctx.openFolds.get(thinkingKey) : prefs.thinking;
-  const thinking = h('details', { open: expanded, ontoggle: event => ctx.openFolds.set(thinkingKey, event.currentTarget.open) },
-    h('summary', '', 'Thinking'), reasoning);
+  const thinking = h('details', { class: 'tasks-think', open: expanded, ontoggle: event => ctx.openFolds.set(thinkingKey, event.currentTarget.open) },
+    h('summary', '', icon('sparkle', 'xs'), h('span', '', 'Thinking'), icon('chev', 'xs cv')), reasoning);
   const markdown = h('div', 'md'), partial = h('div', 'tasks-note', 'Partial response');
   const node = h('div', { class: 'tasks-record', 'data-block-key': key }, notes,
     h('div', 'tasks-assistant', thinking, markdown, partial));
@@ -347,15 +373,15 @@ function updateAssistant(ctx, record, block, hideThinking) {
   record.partial.hidden = !block.partial;
 }
 
-function cachedBlock(ctx, block, index, hideThinking) {
+function cachedBlock(ctx, block, index, hideThinking, row) {
   const key = blockIdentity(block, index);
   let cached = ctx.records.get(key);
   if (!cached || cached.type !== block.type) {
     if (block.type === 'assistant') cached = { ...assistantRecord(ctx, key), type: block.type };
-    else cached = { node: previewBlock(ctx, block, index), type: block.type };
+    else cached = { node: previewBlock(ctx, block, index, row), type: block.type };
     ctx.records.set(key, cached);
   } else if (block.type !== 'assistant' && cached.block !== block) {
-    cached.node = previewBlock(ctx, block, index);
+    cached.node = previewBlock(ctx, block, index, row);
   }
   if (block.type === 'assistant' && (cached.block !== block || cached.hideThinking !== hideThinking || cached.text !== (block.text || '') || cached.thought !== (hideThinking ? '' : block.reasoning || ''))) {
     updateAssistant(ctx, cached, block, hideThinking);
@@ -383,11 +409,15 @@ function runNode(ctx, fold) {
     } });
     ctx.runs.set(key, node);
   }
-  const text = MC.foldText(fold) + (fold.tools ? ' · ' + MC.plural(fold.tools, 'tool') : '') + (fold.failed ? ' · ' + fold.failed + ' failed' : '')
-    + (fold.latest?.text ? ' · ' + fold.latest.text : '');
-  const signature = JSON.stringify([text, !!fold.latest?.run]);
+  const summary = MC.foldText(fold);
+  const meta = [fold.tools ? MC.plural(fold.tools, 'tool') : '', fold.failed ? fold.failed + ' failed' : '', fold.latest?.text || ''].filter(Boolean).join(' · ');
+  const signature = JSON.stringify([summary, meta, !!fold.latest?.run]);
   if (node._signature !== signature) {
-    fill(node, fold.latest?.run && spin('sm'), h('span', '', text));
+    fill(node,
+      fold.latest?.run ? h('span', 'tasks-run-ic run', spin('sm')) : h('span', 'tasks-run-ic', icon('layers', 'xs')),
+      h('span', 'tasks-run-vb', summary),
+      meta && h('span', 'tasks-run-tg', meta),
+      icon('chev', 'xs cv'));
     node._signature = signature;
   }
   if (node.getAttribute('aria-expanded') !== String(expanded)) node.setAttribute('aria-expanded', String(expanded));
@@ -414,6 +444,32 @@ function anchorIn(reading) {
   return element && { key: element.dataset.blockKey, offset: element.getBoundingClientRect().top - top };
 }
 
+function parentDeliveredResult(row) {
+  if (!row?.association || !row.target) return null;
+  const taskId = row.association.task_message_id, childId = row.target.session_id, agentId = row.target.agent_id;
+  for (let i = S.blocks.length - 1; i >= 0; i--) {
+    const b = S.blocks[i];
+    if (b.type !== 'user' || b.source?.kind !== 'agent' || !b.text) continue;
+    const byDelegation = (b.delegations || []).some(d => d.task_message_id === taskId && d.child?.session_id === childId && d.child?.agent_id === agentId);
+    const bySource = b.source?.source?.session_id === childId && b.source?.source?.agent_id === agentId;
+    if (byDelegation || bySource) return b.text;
+  }
+  return null;
+}
+
+function formatDeliveredText(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed?.results)) {
+      const parts = parsed.results.flatMap(r => Array.isArray(r?.output) ? r.output : typeof r?.output === 'string' ? [r.output] : []).filter(s => typeof s === 'string' && s.trim());
+      if (parts.length) return { markdown: true, text: parts.join('\n\n') };
+    }
+    const text = parsed?.result?.text || parsed?.result?.summary || parsed?.text || parsed?.output;
+    if (typeof text === 'string' && text.trim()) return { markdown: true, text };
+  } catch {}
+  return { markdown: false, text: raw };
+}
+
 function paintPreview(ctx) {
   const row = selectedRow(ctx), view = ctx.view;
   if (!row || !view) { fill(ctx.reading, h('p', 'hint', 'Select a task to inspect its child Session.')); return; }
@@ -437,11 +493,26 @@ function paintPreview(ctx) {
       continue;
     }
     const tail = byTail.get(index);
-    const [key, node] = cachedBlock(ctx, blocks[index], index, !!tail && !ctx.openFolds.get('run:' + tail.key));
+    const [key, node] = cachedBlock(ctx, blocks[index], index, !!tail && !ctx.openFolds.get('run:' + tail.key), row);
     usedRecords.add(key);
     if (node) nodes.push(node);
   }
-  if (!nodes.length && !view.loading) nodes.push(h('p', 'hint', view.error ? 'No child content is currently available.' : 'No messages in this child Session.'));
+  if (!nodes.length && !view.loading) {
+    const delivered = view.error ? parentDeliveredResult(row) : null;
+    if (delivered) {
+      const formatted = formatDeliveredText(delivered);
+      const body = formatted.markdown ? h('div', 'md') : h('pre', 'tasks-pre', formatted.text);
+      if (formatted.markdown) markdownInto(body, formatted.text);
+      nodes.push(h('div', 'tasks-delivered',
+        h('div', 'tasks-delivered-head',
+          icon('check', 'xs'),
+          h('span', '', 'Child Session closed · Result delivered to parent conversation'),
+          h('button', { class: 'btn sm', onclick: () => copyText(formatted.text) }, icon('copy', 'xs'), 'Copy result')),
+        h('div', 'tasks-delivered-body', body)));
+    } else {
+      nodes.push(h('p', 'hint', view.error ? 'No child content is currently available.' : 'No messages in this child Session.'));
+    }
+  }
   for (const key of ctx.records.keys()) if (!usedRecords.has(key)) ctx.records.delete(key);
   for (const key of ctx.runs.keys()) if (!usedRuns.has(key)) ctx.runs.delete(key);
   reconcileChildren(ctx.reading, nodes);
@@ -452,18 +523,43 @@ function paintPreview(ctx) {
   ctx.paintedView = ctx.viewVersion;
 }
 
+function paintFilters(ctx) {
+  if (!ctx.filters) return;
+  const counts = {};
+  for (const row of ctx.rows) counts[row.status] = (counts[row.status] || 0) + 1;
+  const tabs = FILTER_TABS.filter(([status]) => status === 'all' || counts[status] > 0 || ctx.statusFilter === status);
+  ctx.filters.hidden = ctx.rows.length < 2;
+  const sig = JSON.stringify([ctx.statusFilter, tabs.map(([status]) => [status, status === 'all' ? ctx.rows.length : counts[status] || 0])]);
+  if (ctx.filterSig === sig) return;
+  ctx.filterSig = sig;
+  fill(ctx.filters, tabs.map(([status, label]) => {
+    const n = status === 'all' ? ctx.rows.length : counts[status] || 0;
+    return h('button', {
+      class: 'tasks-chip ' + status + (ctx.statusFilter === status ? ' on' : ''),
+      'aria-pressed': String(ctx.statusFilter === status),
+      onclick: () => { ctx.statusFilter = status; paintList(ctx); },
+    }, status !== 'all' && h('i', 'tasks-dot ' + status), h('span', '', label), h('b', '', String(n)));
+  }));
+}
+
 function paintList(ctx) {
-  const rows = orderedRows(ctx.rows, ctx.filter), selected = ctx.selected;
+  paintFilters(ctx);
+  const rows = orderedRows(ctx.rows, ctx.filter, ctx.statusFilter), selected = ctx.selected;
   ctx.historyHint.hidden = !S.blocks.some(block => block.type === 'earlier');
   const focused = ctx.list.contains(document.activeElement) ? document.activeElement?.dataset?.taskKey : null;
   const scroll = ctx.listBody.scrollTop;
   fill(ctx.list, rows.length ? rows.map(row => h('button', {
-    class: 'tasks-row' + (row.key === selected ? ' selected' : ''), 'data-task-key': row.key,
+    class: 'tasks-row' + (row.key === selected ? ' selected' : ''), 'data-task-key': row.key, 'data-status': row.status,
     'aria-pressed': String(row.key === selected), onclick: () => selectTask(ctx, row.key, true),
-  }, h('span', { class: 'tasks-dot ' + row.status, 'aria-hidden': 'true' }),
-  h('span', 'tasks-row-text', h('strong', '', row.title || 'Delegated task'),
-    h('small', '', [row.agentName || row.target.agent_id, row.target.session_id?.slice(0, 8), labelOf(row)].filter(Boolean).join(' · ')))))
-    : h('p', 'tasks-empty', ctx.filter.trim() ? 'No matching tasks.' : 'No tasks in the loaded conversation.'));
+  },
+  h('span', { class: 'tasks-dot ' + row.status, 'aria-hidden': 'true' }),
+  h('span', 'tasks-row-text',
+    h('strong', '', row.title || 'Delegated task'),
+    h('span', 'tasks-row-meta',
+      h('span', 'tasks-pill ' + row.status, labelOf(row)),
+      h('small', '', [row.agentName || row.target.agent_id, row.target.session_id?.slice(0, 8)].filter(Boolean).join(' · ')))),
+  icon('chev', 'xs tasks-row-chev')))
+    : h('p', 'tasks-empty', ctx.filter.trim() || ctx.statusFilter !== 'all' ? 'No matching tasks.' : 'No tasks in the loaded conversation.'));
   ctx.listBody.scrollTop = scroll;
   if (focused) [...ctx.list.querySelectorAll('[data-task-key]')].find(node => node.dataset.taskKey === focused)?.focus({ preventScroll: true });
 }
@@ -497,10 +593,16 @@ function paintMeta(ctx) {
   ctx.detail.hidden = !row;
   ctx.placeholder.hidden = !!row;
   if (!row) return;
-  ctx.heading.textContent = row.title || 'Delegated task';
-  ctx.subheading.textContent = [row.agentName || row.target.agent_id, 'Child Session ' + row.target.session_id, labelOf(row)].filter(Boolean).join(' · ');
-  ctx.sessionNote.textContent = row.isCurrent === false ? 'Full child Session; its current activity may belong to another task.' : 'Full child Session; it may also contain other tasks.';
-  if (view.preserved) ctx.sessionNote.textContent += ' Previously observed content is retained; it is not a fresh canonical history.';
+  const titleText = row.title || 'Delegated task';
+  ctx.heading.textContent = titleText;
+  ctx.heading.title = titleText;
+  ctx.subheading.textContent = [labelOf(row), row.agentName || row.target.agent_id, '#' + row.target.session_id.slice(0, 8)].filter(Boolean).join(' · ');
+  ctx.subheading.setAttribute('data-status', row.status);
+  const noteParts = [];
+  if (row.isCurrent === false && row.childPresent !== false) noteParts.push('Full child Session; its current activity may belong to another task.');
+  if (view.preserved) noteParts.push('Previously observed content is retained; it is not a fresh canonical history.');
+  ctx.sessionNote.textContent = noteParts.join(' ');
+  ctx.sessionNote.hidden = !noteParts.length;
   const issues = [['action', ctx.actionError], ['observation', view.error], ['task', row.fault]].filter(([, error]) => error);
   fill(ctx.errors, issues.map(([key, error]) => faultNode(ctx, 'issue:' + key, errorText(error))));
   ctx.loading.hidden = !view.loading;
@@ -509,13 +611,13 @@ function paintMeta(ctx) {
   ctx.newer.hidden = end >= length;
   ctx.refresh.disabled = !ctx.viewer || !online();
   ctx.origin.disabled = !row.association?.origin || typeof actions.gotoTaskOrigin !== 'function';
-  ctx.open.disabled = !online();
+  ctx.open.disabled = !online() || (row.childPresent === false && !!view.error);
   ctx.approval.hidden = !view.interaction;
   ctx.approvalText.textContent = row.isCurrent === false ? 'This child Session needs input; it may belong to another task.' : 'This child Session needs input.';
   const result = scopedResult(row, blocks);
   ctx.copy.disabled = !result;
   const draft = draftFor(row.target);
-  if (ctx.composer.value !== draft.text) ctx.composer.value = draft.text;
+  if (ctx.composer.value !== draft.text) { ctx.composer.value = draft.text; growComposer(ctx.composer); }
   const pending = matchingIntents(row.target).filter(operation => operation.st === 'unconfirmed');
   fill(ctx.warning, draft.warning && h('div', { class: 'tasks-warning', role: 'alert' }, 'This draft may already have arrived. Sending again can create a duplicate.'),
     draft.error && faultNode(ctx, 'draft', errorText(draft.error)),
@@ -532,7 +634,7 @@ function paintMeta(ctx) {
       if (!confirm('Discard this local draft? Any retained unconfirmed message may already have arrived.')) return;
       draft.text = ''; draft.version++; draft.warning = false; draft.error = ''; paintMeta(ctx);
     } }, 'Discard draft'));
-  ctx.composer.placeholder = !operating() && online() ? 'Read-only connection · draft locally' : 'Message this child Session';
+  ctx.composer.placeholder = !operating() && online() ? 'Read-only · draft locally' : 'Message child…';
   const busy = !!view.status?.busy;
   ctx.send.textContent = busy ? 'Steer' : 'Send';
   ctx.send.disabled = !canSend(ctx, row);
@@ -548,7 +650,8 @@ function paint(ctx) {
 }
 
 function buildPanel(ctx) {
-  ctx.filterInput = h('input', { class: 'tf tasks-search', type: 'search', placeholder: 'Search tasks', 'aria-label': 'Search tasks', autocomplete: 'off', 'data-focus': true,
+  ctx.filters = h('div', { class: 'tasks-filters', role: 'group', 'aria-label': 'Filter by status' });
+  ctx.filterInput = h('input', { class: 'tf tasks-search', type: 'search', placeholder: 'Search tasks…', 'aria-label': 'Search tasks', autocomplete: 'off', 'data-focus': true,
     oninput: event => { ctx.filter = event.currentTarget.value; paintList(ctx); } });
   ctx.list = h('div', { class: 'tasks-list', role: 'group', 'aria-label': 'Tasks' });
   ctx.retained = h('section', { class: 'tasks-retained', 'aria-label': 'Unconfirmed task messages' });
@@ -558,36 +661,37 @@ function buildPanel(ctx) {
   ctx.subheading = h('div', 'tasks-subtitle');
   ctx.sessionNote = h('p', 'tasks-note');
   ctx.errors = h('div', 'tasks-errors');
-  ctx.loading = h('div', { class: 'tasks-note', role: 'status' }, 'Loading child Session…');
+  ctx.loading = h('div', { class: 'tasks-loading', role: 'status' }, spin('sm'), h('span', '', 'Loading child Session…'));
   ctx.reading = h('div', { class: 'tasks-reading', tabindex: '0', 'aria-label': 'Child Session conversation' });
-  ctx.earlier = h('button', { class: 'btn sm', onclick: () => showEarlier(ctx) }, 'Earlier');
-  ctx.newer = h('button', { class: 'btn sm', onclick: () => showNewer(ctx) }, 'Newer');
-  ctx.refresh = h('button', { class: 'btn sm', onclick: () => invokeViewer(ctx, 'refresh') }, 'Refresh');
-  ctx.origin = h('button', { class: 'btn sm', onclick: () => {
+  ctx.earlier = h('button', { class: 'tasks-act', title: 'Load earlier messages', onclick: () => showEarlier(ctx) }, icon('history', 'xs'), h('span', 'tasks-act-lbl', 'Earlier'));
+  ctx.newer = h('button', { class: 'tasks-act', title: 'Show newer messages', onclick: () => showNewer(ctx) }, icon('down', 'xs'), h('span', 'tasks-act-lbl', 'Newer'));
+  ctx.refresh = h('button', { class: 'tasks-act', title: 'Refresh', onclick: () => invokeViewer(ctx, 'refresh') }, icon('retry', 'xs'), h('span', 'tasks-act-lbl', 'Refresh'));
+  ctx.origin = h('button', { class: 'tasks-act', title: 'Go to dispatch', onclick: () => {
     const row = selectedRow(ctx);
     if (!row || !selectedValid(ctx, row) || typeof actions.gotoTaskOrigin !== 'function') return;
     const association = structuredClone(row.association); ctx.modal.close(); actions.gotoTaskOrigin(association);
-  } }, 'Go to dispatch');
+  } }, icon('at', 'xs'), h('span', 'tasks-act-lbl', 'Go to dispatch'));
   const openChild = () => {
     const row = selectedRow(ctx);
     if (!row || !selectedValid(ctx, row) || !online()) return;
     const target = { ...row.target }; ctx.modal.close();
     intent({ ...MC.intents.openSession(target.session_id), target });
   };
-  ctx.open = h('button', { class: 'btn sm', onclick: openChild }, 'Open child Session');
-  ctx.copy = h('button', { class: 'btn sm', onclick: () => {
+  ctx.open = h('button', { class: 'tasks-act primary', title: 'Open child Session', onclick: openChild }, icon('open', 'xs'), h('span', 'tasks-act-lbl', 'Open child Session'));
+  ctx.copy = h('button', { class: 'tasks-act', title: 'Copy task result', onclick: () => {
     const row = selectedRow(ctx), text = row && scopedResult(row, ctx.view?.blocks);
     if (row && selectedValid(ctx, row) && text) copyText(text);
-  } }, 'Copy task result');
+  } }, icon('copy', 'xs'), h('span', 'tasks-act-lbl', 'Copy task result'));
   ctx.approvalText = h('span');
-  ctx.approval = h('div', { class: 'tasks-approval', role: 'status' }, ctx.approvalText,
+  ctx.approval = h('div', { class: 'tasks-approval', role: 'status' }, icon('hand', 'sm'), ctx.approvalText,
     h('button', { class: 'btn sm', onclick: openChild }, 'Review in child Session'));
   ctx.warning = h('div', 'tasks-warnings');
-  ctx.composer = h('textarea', { class: 'tasks-composer', rows: 3, 'aria-label': 'Message child Session',
+  ctx.composer = h('textarea', { class: 'tasks-composer', rows: 1, 'aria-label': 'Message child Session',
     oninput: event => {
       const row = selectedRow(ctx);
       if (!row || !selectedValid(ctx, row)) return;
       const draft = draftFor(row.target); draft.text = event.currentTarget.value; draft.version++; draft.error = '';
+      growComposer(event.currentTarget);
       paintMeta(ctx);
     },
     onkeydown: event => {
@@ -599,25 +703,46 @@ function buildPanel(ctx) {
       if (action) { event.preventDefault(); submitTask(ctx, action === 'queue' ? 'queue' : 'submit'); }
     },
   });
-  ctx.send = h('button', { class: 'btn primary sm', onclick: () => submitTask(ctx, 'submit') }, 'Send');
-  ctx.follow = h('button', { class: 'btn sm', onclick: () => submitTask(ctx, 'queue') }, 'Follow-up');
-  ctx.placeholder = h('div', 'tasks-placeholder', 'Select a task to inspect its child Session.');
+  ctx.send = h('button', { class: 'btn primary sm tasks-send-btn', onclick: () => submitTask(ctx, 'submit') }, 'Send');
+  ctx.follow = h('button', { class: 'btn sm tasks-follow-btn', onclick: () => submitTask(ctx, 'queue') }, 'Follow-up');
+  ctx.placeholder = h('div', 'tasks-placeholder', icon('layers', 'lg'), h('span', '', 'Select a task to inspect its child Session.'));
+  const backBtn = h('button', { class: 'ib s tasks-back', title: 'Back to tasks', onclick: () => { ctx.detailOpen = false; ctx.root.dataset.view = 'list'; ctx.filterInput.focus({ preventScroll: true }); } },
+    icon('chev', 'sm flip'), h('span', 'sr', 'Back to tasks'));
   ctx.detail = h('section', { class: 'tasks-detail', 'aria-label': 'Selected task' },
-    h('button', { class: 'btn sm tasks-back', onclick: () => { ctx.detailOpen = false; ctx.root.dataset.view = 'list'; ctx.filterInput.focus({ preventScroll: true }); } }, 'Back to tasks'),
-    h('div', 'tasks-detail-head', ctx.heading, ctx.subheading, ctx.sessionNote), ctx.errors, ctx.loading, ctx.approval,
-    h('div', 'tasks-tools', ctx.earlier, ctx.newer, ctx.refresh, ctx.origin, ctx.copy, ctx.open), ctx.reading,
-    h('div', 'tasks-compose', ctx.warning, ctx.composer, h('div', 'tasks-send', ctx.follow, ctx.send)));
-  ctx.root = h('div', { class: 'tasks-workspace', 'data-view': 'list' },
-    h('section', { class: 'tasks-list-pane', 'aria-label': 'Task list' }, ctx.filterInput, ctx.historyHint, ctx.listBody), ctx.placeholder, ctx.detail);
+    h('div', 'tasks-detail-top',
+      backBtn,
+      h('div', 'tasks-detail-head', ctx.heading, ctx.subheading),
+      h('div', 'tasks-tools', ctx.earlier, ctx.newer, ctx.refresh, ctx.origin, ctx.copy, ctx.open)),
+    ctx.sessionNote, ctx.errors, ctx.loading, ctx.approval,
+    ctx.reading,
+    h('div', 'tasks-compose', ctx.warning,
+      h('div', 'tasks-compose-box', ctx.composer, h('div', 'tasks-send', ctx.follow, ctx.send))));
+  ctx.root = h('div', { class: 'tasks-workspace', 'data-view': 'list', onkeydown: event => {
+    if (event.target === ctx.composer || event.target === ctx.filterInput) return;
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    const rows = orderedRows(ctx.rows, ctx.filter, ctx.statusFilter);
+    if (!rows.length) return;
+    event.preventDefault();
+    const currentIndex = rows.findIndex(r => r.key === ctx.selected);
+    const nextIndex = currentIndex < 0 ? 0 : (currentIndex + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+    selectTask(ctx, rows[nextIndex].key, false);
+  } },
+    h('section', { class: 'tasks-list-pane', 'aria-label': 'Task list' },
+      h('div', 'tasks-list-head', ctx.filterInput, ctx.filters),
+      ctx.historyHint, ctx.listBody),
+    ctx.placeholder, ctx.detail);
   return ctx.root;
 }
+
+export function isTasksOpen() { return !!panel && !panel.closed; }
+export function toggleTasks() { if (isTasksOpen()) panel.modal.close(); else openTasks(); }
 
 export function openTasks(association) {
   const parent = parentTarget(), host = S.state?.host;
   if ((!parent || !host) && !retainedTasks().length) return;
   if (panel) panel.modal.close(true);
   const requested = association && host && taskKey(association, host);
-  const ctx = { parent, rows: parent && host ? taskRows(S.state, S.blocks, parent) : [], selected: null, filter: '', viewer: null, view: null,
+  const ctx = { parent, rows: parent && host ? taskRows(S.state, S.blocks, parent) : [], selected: null, filter: '', statusFilter: 'all', filterSig: '', viewer: null, view: null,
     generation: 0, viewVersion: 0, paintedView: -1, end: null, pageRequest: null, actionError: '', openFolds: new Map(), records: new Map(), runs: new Map(), fullFaults: new Map(), closed: false, raf: 0, detailOpen: false, hadSelection: false, requested };
   panel = ctx;
   const content = buildPanel(ctx);
@@ -632,40 +757,56 @@ export function openTasks(association) {
 
 export function renderTasks() {
   const parent = parentTarget(), rows = parent && S.state?.host ? taskRows(S.state, S.blocks, parent) : [], retained = retainedTasks().length;
+  const needsInput = rows.filter(r => r.status === 'needs_input').length;
+  const running = rows.filter(r => r.status === 'running').length;
+  const failed = rows.filter(r => r.status === 'failed').length;
+  const tone = needsInput || retained ? 'warn' : running ? 'live' : failed ? 'err' : 'done';
+  const summaryText = 'Tasks' + (retained ? ' · ' + retained + ' unconfirmed' : '') + (rows.length ? ' · ' + taskSummary(rows) : '');
   if (!entry) {
     const strip = $('strip');
     if (strip) {
       entry = h('div', { class: 'tasks-entry', hidden: true }, h('button', { class: 'tasks-entry-button', onclick: () => openTasks() },
-        icon('layers', 'xs'), h('span', 'tasks-entry-text')));
+        h('span', 'tasks-entry-dot'),
+        icon('layers', 'xs'),
+        h('span', 'tasks-entry-text'),
+        h('span', { class: 'tasks-entry-kbd', 'data-kbd': '⌘B', 'aria-hidden': 'true' }),
+        icon('chev', 'xs tasks-entry-chev')));
       strip.after(entry);
     }
   }
   if (entry) {
     entry.hidden = !rows.length && !retained;
     entry.setAttribute('data-unconfirmed', String(!!retained));
+    entry.setAttribute('data-tone', tone);
     const text = entry.querySelector('.tasks-entry-text');
-    if (text) text.textContent = 'Tasks' + (retained ? ' · ' + retained + ' unconfirmed' : '') + (rows.length ? ' · ' + taskSummary(rows) : '');
+    if (text) text.textContent = summaryText;
+  }
+  const barBtn = $('tasksb');
+  if (barBtn) {
+    barBtn.hidden = !rows.length && !retained;
+    barBtn.setAttribute('data-tone', tone);
+    barBtn.setAttribute('aria-label', summaryText);
+    const badge = barBtn.querySelector('.tasks-bar-count');
+    if (badge) badge.textContent = String(rows.length || retained);
   }
   const ctx = panel;
   if (!ctx) return;
   if (!sameTarget(parent, ctx.parent)) { ctx.modal.close(true); return; }
   ctx.rows = rows;
-  // Never reinterpret a selected list index after live status sorting. If the
-  // selected task disappears, stop observing instead of redirecting its draft.
   if (ctx.selected && !selectedRow(ctx)) {
     clearViewer(ctx); ctx.selected = null; ctx.view = null; ctx.viewVersion++;
     ctx.detailOpen = false; ctx.root.dataset.view = 'list';
     ctx.placeholder.textContent = 'The selected task is no longer in the loaded conversation.';
   }
-  const candidate = ctx.requested ? rows.find(row => row.key === ctx.requested) : orderedRows(rows, ctx.filter)[0] || orderedRows(rows, '')[0];
+  const candidate = ctx.requested ? rows.find(row => row.key === ctx.requested) : orderedRows(rows, ctx.filter, ctx.statusFilter)[0] || orderedRows(rows, '')[0];
   if (!ctx.selected && !ctx.hadSelection && candidate) selectTask(ctx, candidate.key, !!ctx.requested);
   else paint(ctx);
 }
 
 export function resetTasks() {
-  // A connection replacement may retire an in-flight write without a callback.
-  // Its retained draft remains explicitly warned rather than being resent.
   for (const draft of drafts.values()) if (draft.pending) { draft.pending = null; draft.warning = true; }
   if (panel) panel.modal.close(true);
   if (entry) entry.hidden = true;
+  const barBtn = $('tasksb');
+  if (barBtn) barBtn.hidden = true;
 }

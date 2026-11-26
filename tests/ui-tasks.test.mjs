@@ -531,3 +531,20 @@ test('closed child work retains partial and recovery notices and only actual cur
   p.reading.querySelector('.tasks-run').trigger('click');
   assert.match(p.reading.textContent, /Hidden partial body/);
 });
+
+test('unavailable ephemeral child still surfaces native fault alongside parent-delivered result', () => {
+  const f = fixture();
+  f.S.state.sessions = [];
+  f.S.blocks.push({
+    ...f.host, agent_id: 'agent', session_id: 'parent', type: 'user',
+    source: { kind: 'agent', source: f.a.child },
+    delegations: [{ ...f.a, completion: { turns: [{ outcome: 'completed' }] } }],
+    text: JSON.stringify({ status: 'ended', results: [{ outcome: 'completed', output: ['Delivered summary from parent'] }] }),
+  });
+  f.ctx.openTasks(f.a); const p = f.current();
+  f.watchers[0].callback(f.data('task-a', { blocks: [], state: null, error: 'Session does not belong to this Agent' })); f.flush();
+  assert.match(p.errors.textContent, /Session does not belong to this Agent/);
+  assert.match(p.reading.textContent, /Delivered summary from parent/);
+  assert.equal(p.sessionNote.hidden, true);
+  assert.equal(p.open.disabled, true);
+});

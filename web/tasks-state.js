@@ -57,7 +57,7 @@ export function taskRows(state, blocks, parentTarget = state?.session && { ...st
     const title = dispatch?.arguments?.text || 'Task ' + association.task_message_id.slice(0, 8);
     return { key: taskKey(association, state.host), association, target: { host_id: state.host.host_id, host_incarnation: state.host.host_incarnation, ...association.child },
       title, agentName: state.agents.find(a => a.id === association.child.agent_id)?.name || association.child.agent_id,
-      status, label, fault, isCurrent, index };
+      status, label, fault, isCurrent, childPresent: !!child, index };
   }).sort((a, b) => ranks[a.status] - ranks[b.status] || b.index - a.index);
 }
 

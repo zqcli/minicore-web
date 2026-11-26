@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Fix a crash in `statusView` when a child Session's live state snapshot is `null`
+  (idle or unloaded child Sessions now fall back cleanly to `session.get` info).
+- Redesign the Async Tasks workspace into a full-canvas desktop split view
+  (`Cmd/Ctrl+B` / `Esc`) and edge-to-edge mobile Master → Detail flow with status
+  filter chips, compact task cards, keyboard `↑`/`↓` switching, inline header
+  toolbar, deduplicated collapsible task prompt, unified work/tool/thinking
+  styling, single-line auto-growing composer and parent-delivered result fallback
+  when an ephemeral child Session has already closed.
+- Unify Web UI polish across light/dark and desktop/mobile: compact 32px
+  `Task result received` timeline strips, topbar Async Tasks count badge and
+  mobile live connection dot, readable `Auto`/`Ask` approval chip, `SUB` badge
+  for delegated child Sessions in the sidebar, elevated sign-in card and tighter
+  mobile Markdown table layout.
 - Accept both `ws://` and `wss://` Host URLs, retaining existing credential/query/
   fragment validation. Set the local default to `ws://127.0.0.1:8443/`.
 

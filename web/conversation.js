@@ -88,7 +88,7 @@ const composerState = () => {
 };
 const chipsPart = part($('chips'), c => [h('div', 'cl',
   h('button', { class: 'chip icon', 'data-k': 'plus', 'aria-label': 'Commands, prompts and files', 'aria-haspopup': 'dialog', onclick: openPlus }, icon('plus', 'sm')),
-  h('button', { class: 'chip icon', 'data-k': 'appr', 'aria-label': 'Approvals', 'aria-haspopup': 'dialog', onclick: openApprovals }, icon('shield', 'sm'), c.automatic && h('i', { class: 'sdot', 'aria-hidden': 'true' })),
+  h('button', { class: 'chip appr' + (c.automatic ? ' auto' : ''), 'data-k': 'appr', 'aria-label': 'Approvals', 'aria-haspopup': 'dialog', onclick: openApprovals }, icon('shield', 'sm'), h('span', 'chip-lbl', c.automatic ? 'Auto' : 'Ask')),
   c.ctx && h('button', { class: 'chip ctx' + (c.hi ? ' hi' : ''), 'data-k': 'ctx', 'aria-label': c.ctx + ' of context used', onclick: openContext }, c.ctx),
   c.draft && h('button', { class: 'chip', 'data-k': 'folder', 'aria-label': 'Folder ' + c.draft.folder + ', change', onclick: () => openNew() }, icon('folder', 'xs'), h('span', '', c.draft.folder)),
   c.draft && h('button', { class: 'chip', 'data-k': 'agent', 'aria-label': 'Agent ' + c.draft.agent + ', change', onclick: openAgent }, h('span', '', c.draft.agent || 'Agent'))),
@@ -549,8 +549,9 @@ function taskResult(b) {
 function userNode(b, i) {
   const k = 'u' + i, task = taskResult(b), long = !task && (b.text.length > 900 || b.text.split('\n').length > 12), o = isOpen(k), sender = b.source?.kind === 'agent' && b.source.source;
   const more = h('button', { class: 'ib', 'aria-label': 'Message actions', 'aria-haspopup': 'dialog', onclick: () => userActions(b) }, icon('more', 'sm'));
-  const n = h('div', { class: 'u' + (b.kind === 'steering' ? ' steer' : ''), 'data-source': b.source?.kind },
-    sender ? h('div', { class: 'ulbl', title: 'Agent ' + sender.agent_id + ' · Session ' + sender.session_id }, 'Agent input' + (sender.session_id ? ' · ' + sender.session_id.slice(0, 8) : ''))
+  const cls = 'u' + (b.kind === 'steering' ? ' steer' : '') + (task ? ' task-notice' + (o ? ' expanded' : '') : '');
+  const n = h('div', { class: cls, 'data-source': b.source?.kind },
+    sender ? h('div', { class: 'ulbl', title: 'Agent ' + sender.agent_id + ' · Session ' + sender.session_id }, task && icon('check', 'xs'), 'Agent input' + (sender.session_id ? ' · ' + sender.session_id.slice(0, 8) : ''))
       : b.kind === 'steering' && h('div', 'ulbl', icon('steer', 'xs'), 'Steer'),
     h('div', { class: 'bubble' + (!task && long && !o ? ' clip' : '') }, task && !o ? 'Task result received' : b.text),
     h('div', 'acts', task && h('button', { class: 'btn sm', onclick: () => actions.tasks?.(task) }, 'Tasks'),
