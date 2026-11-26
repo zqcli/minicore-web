@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.15 — 2026-11-26
+
+- Add an editable `Host URL` (`wss://...`) input on the sign-in screen so a
+  single static deployment can connect to standalone MiniCore Host 0.12.15 or
+  on-demand `minicore-tui` `/remote` sessions (including reverse-proxied /
+  Cloudflare-proxied WSS endpoints). Pre-fill from `?host=wss://...` or the
+  tab's `sessionStorage` while strictly rejecting insecure `ws://` URLs and
+  never accepting access keys in URLs.
+- Align package, About display and Service Worker static cache version to
+  `0.12.15` alongside `minicore-host` and `minicore-tui`.
+
 ## 0.1.4 — Unreleased
 
 - Align live Working/settled Worked groups with TUI user-run boundaries, including

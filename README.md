@@ -1,11 +1,13 @@
 # MiniCore Web
 
-MiniCore Web 0.1.4 是 MiniCore Host 的独立静态网页客户端。界面迁移自
+MiniCore Web 0.12.15 是 MiniCore Host 的独立静态网页客户端。界面迁移自
 minicore-tui 0.9.9 的网页，保留原有布局、样式、增量 Markdown、工具卡片和
-桌面／手机交互，直接使用 Host 原生 WSS JSON-RPC。
+桌面／手机交互，直接使用 Host 原生 WSS JSON-RPC，支持连接独立 Host 或在
+`minicore-tui` 中通过 `/remote`（别名 `/wss`）按需开放的内嵌 Host（含反向代理 /
+Cloudflare 代理转 `wss://` 场景）。登录页可直接编辑 Host URL（`wss://...`），也支持
+通过 `?host=wss://...` 预填地址（从不从 URL 接受密钥）。
 
-工作分支为 `dev`。配套后端为 **minicore-host 0.12.11 / SPEC 4.11.6**；
-CI 固定 Host 提交 `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb` 验证实际协议。
+工作分支为 `dev`。配套后端为 **minicore-host 0.12.15**；
 Web 的行为约定见 [SPEC.md](SPEC.md)。
 
 ## 运行
