@@ -1,5 +1,12 @@
 # MiniCore Web
 
+## Local WS configuration
+
+- Accept `ws://` alongside `wss://` and default to `ws://127.0.0.1:8443/`.
+  Keep existing URL and access-key handling; add no whitelist, fallback or retry.
+- Verify module checks, unit tests, build and Chromium sign-in/prefill. The actual
+  Host port is not listening; authenticated TUI connection awaits `/remote`.
+
 ## 0.1.4 TUI parity — local implementation
 
 - 2026-11-26: compare the current TUI 0.12.12–0.12.14 working-tree UI with

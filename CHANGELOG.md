@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Accept both `ws://` and `wss://` Host URLs, retaining existing credential/query/
+  fragment validation. Set the local default to `ws://127.0.0.1:8443/`.
+
 ## 0.12.15 — 2026-11-26
 
 - Add an editable `Host URL` (`wss://...`) input on the sign-in screen so a

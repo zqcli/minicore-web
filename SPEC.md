@@ -9,7 +9,8 @@ fixed source `6badd94e91a8e1ebf6aa04d67dd6e34898ad79cb`.
 - Host owns Agents, Sessions, Turns, input queues, configuration, approvals,
   tools, persistence and operation rights. Web observes native facts and owns
   presentation, local drafts and browser preferences. It uses authenticated
-  native WSS JSON-RPC without a proxy protocol or a second execution scheduler.
+  native WebSocket JSON-RPC (`ws://` or `wss://`) without a proxy protocol or
+  a second execution scheduler.
 - A separately deployed Host must be upgraded independently of minicore-tui.
   Launch Host with `--config-dir <directory>` containing `host.json`; `agents/`
   and `roles/` may be absent. Web may still explicitly bootstrap a dynamic Agent

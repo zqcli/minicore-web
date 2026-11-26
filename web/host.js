@@ -11,7 +11,7 @@ export class HostError extends Error {
 }
 export function endpoint(value) {
   const url = new URL(value);
-  if (url.protocol !== 'wss:' || url.username || url.password || url.hash || url.search) throw new Error('Host URL must be a wss:// address without credentials, query, or fragment');
+  if (!['ws:', 'wss:'].includes(url.protocol) || url.username || url.password || url.hash || url.search) throw new Error('Host URL must be a ws:// or wss:// address without credentials, query, or fragment');
   return url.href;
 }
 export const HOST_URL_STORAGE = 'minicore.host_url';

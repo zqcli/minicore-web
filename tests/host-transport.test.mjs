@@ -20,16 +20,22 @@ async function connected(timeout = 1000) {
   await promise; return { connection, socket };
 }
 
-test('only secure endpoints and endpoint-scoped session keys are accepted', async () => {
+test('WebSocket endpoints and endpoint-scoped session keys are validated', async () => {
   assert.equal(endpoint('wss://host.test:443/ws'), 'wss://host.test/ws');
-  for (const url of ['ws://localhost/ws', 'wss://user:secret@host/ws', 'wss://host/ws?key=secret', 'wss://host/ws#secret']) assert.throws(() => endpoint(url));
+  assert.equal(endpoint('ws://127.0.0.1:8443'), 'ws://127.0.0.1:8443/');
+  assert.equal(endpoint('ws://host.test:80/ws'), 'ws://host.test/ws');
+  for (const url of ['https://host.test/ws', 'wss://user:secret@host/ws', 'wss://host/ws?key=secret', 'wss://host/ws#secret']) assert.throws(() => endpoint(url));
   assert.notEqual(accessKeyName('wss://a.test'), accessKeyName('wss://b.test'));
+  assert.notEqual(accessKeyName('ws://127.0.0.1:8443/'), accessKeyName('wss://127.0.0.1:8443/'));
+  const config = await loadConfig(async () => ({ ok: true, json: async () => ({ host_url: 'ws://127.0.0.1:8443' }) }));
+  assert.equal(config.host_url, 'ws://127.0.0.1:8443/');
   await assert.rejects(loadConfig(async () => ({ ok: true, json: async () => ({ host_url: 'wss://host.test', access_key: 'never public' }) })), /must not/);
   assert.match(newId(), /^[0123456789abcdefghjkmnpqrstvwxyz]{20}$/);
   assert.equal(new Set(Array.from({ length: 100 }, () => newId())).size, 100);
   assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?host=wss://override.test:8443/' }), 'wss://override.test:8443/');
-  assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?host=ws://insecure.test/', saved: 'wss://saved.test/ws' }), 'wss://saved.test/ws');
-  assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?access_key=ignored', saved: 'ws://bad' }), 'wss://default.test/ws');
+  assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?host=ws://127.0.0.1:8443', saved: 'wss://saved.test/ws' }), 'ws://127.0.0.1:8443/');
+  assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?host=https://invalid.test/', saved: 'wss://saved.test/ws' }), 'wss://saved.test/ws');
+  assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?access_key=ignored', saved: 'https://bad' }), 'wss://default.test/ws');
 });
 
 test('concurrent responses, unknown faults and one timed-out call preserve the connection', async t => {
