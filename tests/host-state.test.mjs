@@ -127,3 +127,11 @@ test('a finished tool state with a provided answer is projected as completed', (
   view.event({ ...tool, kind: 'toolcall.state', data: { response_index: 0, name: 'ask', state: 'finished', outcome: 'input_provided', runner_revision: 1 } });
   assert.equal(view.render().blocks[0].state, 'completed');
 });
+
+test('statusView tolerates null state for idle or unloaded child Sessions', () => {
+  const s = statusView(null, null);
+  assert.equal(s.busy, false);
+  assert.equal(s.compacting, false);
+  assert.equal(s.kind, 'idle');
+  assert.equal(s.label, 'Ready');
+});

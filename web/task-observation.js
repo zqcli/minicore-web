@@ -11,7 +11,15 @@ export class TaskObservation {
   valid(epoch = this.epoch) { return !this.closed && epoch === this.epoch && this.isCurrent() && this.client.online; }
   publish() {
     if (!this.valid()) return;
-    const obs = this.observation, state = obs.state, pending = state?.pending_interactions?.[0];
+    const obs = this.observation;
+    const state = obs.state || (obs.info && {
+      lifecycle: obs.info.lifecycle || 'open',
+      residency: obs.info.residency,
+      scheduling: obs.info.scheduling || 'auto',
+      active_turn_id: obs.info.active_turn_id || null,
+      pending_interactions: [],
+    }) || null;
+    const pending = state?.pending_interactions?.[0];
     const tool = pending && [...obs.tools.values()].find(t => t.tool_call_id === pending.tool_call_id && t.turn_id === state.active_turn_id);
     this.onChange({ blocks: obs.render().blocks, state, info: obs.info, status: statusView(state, obs.turns.get(state?.active_turn_id)),
       interaction: interactionView(pending, state, tool), hasEarlier: !!obs.nextCursor, historyReady: !!obs.historyReady, error: this.error, loading: this.loading });

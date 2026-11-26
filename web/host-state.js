@@ -20,7 +20,8 @@ export function sessionView(info, state, agent) {
     status: state ? statusView(state).kind : info.pending_interactions ? 'approval' : info.owned_work?.compaction ? 'compacting' : info.active_turn_id ? 'running' : 'idle',
     unseen: false, current: false };
 }
-export function statusView(data = {}, turn) {
+export function statusView(data, turn) {
+  data = data || {};
   const compact = data.compaction && data.compaction.state?.phase !== 'finished';
   const pending = data.pending_interactions || [], busy = !!data.active_turn_id;
   const current = busy && data.load_id && turn?.turn_id === data.active_turn_id && turn.load_id === data.load_id ? turn : null;
