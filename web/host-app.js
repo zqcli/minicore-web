@@ -48,7 +48,7 @@ export class HostApplication {
     this.S.state = { host, can_operate: client.info.can_operate, agents: agents.items, selected_agent_id: selected || null, agent: null,
       models: models.map(m => ({ ...m, id: m.model, name: m.model, reasoning: m.supported_reasoning })), tools,
       initial_agent: clone(config.initial_agent || null), profiles: [], commands: config.templates.map(t => ({ name: t.name, description: t.description || '', hint: '[args]' })),
-      sessions: [], delegations: [], session: null, draft: { agent_id: selected, workspace: '', model: '', reasoning: 'auto', overrides: {} },
+      sessions: [], delegations: [], session_states: Object.create(null), session: null, draft: { agent_id: selected, workspace: '', model: '', reasoning: 'auto', overrides: {} },
       status: { ...EMPTY_STATUS }, queue: [], interaction: null, background: { approval: 0, running: 0 }, observation_error: null };
     this.installAgents(agents.items);
     const hostStream = await client.subscribe({ scope: { kind: 'host', host_id: host.host_id }, categories: ['state'] }, {
@@ -159,6 +159,10 @@ export class HostApplication {
     if (!state || event.host_id !== state.host.host_id || event.host_incarnation !== state.host.host_incarnation) return;
     const key = sessionKey(event), previous = this.sessionStates.get(key), data = mergeSessionState(previous, event.data);
     this.sessionStates.set(key, data);
+    const addr = event.agent_id + ':' + event.session_id;
+    state.session_states ||= Object.create(null);
+    if (deleted(data)) delete state.session_states[addr];
+    else state.session_states[addr] = data;
     if (data.delegation?.parent?.session_id && data.delegation?.child?.session_id && data.delegation?.task_message_id) {
       const dkey = associationKey(data.delegation);
       const merged = mergeDelegations(this.delegations.has(dkey) ? [this.delegations.get(dkey)] : [], [data.delegation])[0];

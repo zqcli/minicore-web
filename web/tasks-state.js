@@ -70,9 +70,10 @@ export function taskRows(state, blocks, parentTarget = state?.session && { ...st
   const scoped = associations.filter(belongsToRoot);
   return scoped.map((association, index) => {
     const child = state.sessions.find(s => s.agent_id === association.child.agent_id && s.id === association.child.session_id);
-    const current = child?.state?.delegation;
+    const observedChild = child?.state || state.session_states?.[sessionAddrKey(association.child)] || null;
+    const current = observedChild?.delegation;
     const isCurrent = !!current && associationKey(current) === associationKey(association);
-    const [status, label, fault] = taskStatus(association, child, isCurrent);
+    const [status, label, fault] = taskStatus(association, child || observedChild, isCurrent);
     const isDirect = sameSession(association.parent, parentTarget);
     const dispatch = isDirect ? parentBlocks.find(b => b.type === 'tool' && b.turn_id === association.origin.turn_id && b.tool_call_id === association.origin.tool_call_id) : null;
     const taskName = (association.name || '').trim();
@@ -90,7 +91,7 @@ export function taskRows(state, blocks, parentTarget = state?.session && { ...st
     return { key: taskKey(association, state.host), association, target: { host_id: state.host.host_id, host_incarnation: state.host.host_incarnation, ...association.child },
       title, taskName, promptText, isDirect, parentSession: association.parent, dispatchedBy, dispatchedByTaskKey,
       agentName: state.agents.find(a => a.id === association.child.agent_id)?.name || association.child.agent_id,
-      status, label, fault, isCurrent, childPresent: !!child, index };
+      status, label, fault, isCurrent, childPresent: !!(child || observedChild), index };
   }).sort((a, b) => ranks[a.status] - ranks[b.status] || b.index - a.index);
 }
 

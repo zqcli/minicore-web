@@ -89,3 +89,19 @@ test('nested grandchild tasks flatten under root with explicit names and dispatc
   assert.equal(r2.dispatchedByTaskKey, r1.key);
   assert.equal(r2.status, 'completed');
 });
+
+test('observed child session state resolves running status before catalog adds the child session', () => {
+  const a = association('early-child');
+  const s = {
+    host,
+    agents: [{ id: 'agent', name: 'Assistant' }],
+    session: { ...parent, id: 'parent' },
+    sessions: [],
+    delegations: [a],
+    session_states: { 'agent:child': { delegation: a, active_turn_id: 'child-turn', pending_interactions: [] } },
+  };
+  const rows = taskRows(s, [block(a)]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'running');
+  assert.equal(rows[0].childPresent, true);
+});
