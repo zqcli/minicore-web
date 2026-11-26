@@ -1,5 +1,5 @@
 import * as MC from './core.js';
-import { HostConnection, accessKeyName, loadConfig } from './host.js';
+import { HOST_URL_STORAGE, HostConnection, accessKeyName, endpoint, loadConfig, resolveInitialHost } from './host.js';
 import { HostApplication } from './host-app.js';
 import { TaskObservation } from './task-observation.js';
 import { statusView } from './host-state.js';
@@ -127,19 +127,21 @@ function show(name) {
   screen = name; $('signin').hidden = name !== 'signin'; $('gate').hidden = name !== 'gate'; $('app').hidden = name !== 'main';
   if (name !== 'main') closeAll();
 }
-function signinError(message) {
-  const error = $('serr'); error.hidden = !message; $('pwf').classList.toggle('bad', !!message);
+function signinError(message, field = 'pw') {
+  const error = $('serr'); error.hidden = !message;
+  $('pwf').classList.toggle('bad', !!message && field === 'pw');
+  $('hurlf').classList.toggle('bad', !!message && field === 'url');
   fill(error, message && icon('warn', 'sm'), h('span', '', message || ''));
 }
-function signinBusy(busy) { const button = $('sgo'); button.firstChild.hidden = !busy; button.lastChild.textContent = busy ? 'Connecting…' : 'Connect'; button.disabled = busy; $('pw').readOnly = busy; }
+function signinBusy(busy) { const button = $('sgo'); button.firstChild.hidden = !busy; button.lastChild.textContent = busy ? 'Connecting…' : 'Connect'; button.disabled = busy; $('hurl').readOnly = busy; $('pw').readOnly = busy; }
 function signin(notice, error) {
-  show('signin'); $('shost').textContent = HOST; $('snote').hidden = !notice;
+  show('signin'); $('hurl').value = HOST; $('shost').textContent = HOST; $('snote').hidden = !notice;
   if (notice) $('snote').lastChild.textContent = notice;
   signinBusy(false); signinError(error); $('pw').focus({ preventScroll: true });
 }
 function gate(message, retry = false) {
   fill($('gate'), h('div', 'col', h('img', { class: 'appicon', src: './icon.svg', alt: '' }), h('h1', '', retry ? 'Connection unavailable' : 'Connecting…'), h('p', 'sub', message),
-    retry ? h('div', 'gate-acts', h('button', { class: 'btn primary', onclick: () => { halted = false; connect(); } }, 'Retry'), h('button', { class: 'btn ghost', onclick: signOut }, 'Use another access key')) : spin()));
+    retry ? h('div', 'gate-acts', h('button', { class: 'btn primary', onclick: () => { halted = false; connect(); } }, 'Retry'), h('button', { class: 'btn ghost', onclick: signOut }, 'Change Host or access key')) : spin()));
   show('gate');
 }
 function lost(connection) {
@@ -175,11 +177,24 @@ async function connect(key, login = false) {
   } finally { connecting = false; repaint(); }
 }
 function doLogin() {
+  const rawUrl = $('hurl').value.trim();
+  let nextHost;
+  try { nextHost = endpoint(rawUrl); } catch (error) { signinError(error.message, 'url'); $('hurl').focus({ preventScroll: true }); return; }
   const key = $('pw').value;
-  if (!key.trim()) { signinError('Enter the Host access key.'); return; }
+  if (!key.trim()) { signinError('Enter the Host access key.', 'pw'); $('pw').focus({ preventScroll: true }); return; }
+  if (HOST && HOST !== nextHost) { authSession++; clearLastError(); }
+  HOST = nextHost;
+  $('hurl').value = HOST;
+  $('shost').textContent = HOST;
+  sessionStorage.setItem(HOST_URL_STORAGE, HOST);
   halted = false; signinError(''); signinBusy(true); connect(key, true);
 }
 $('sf').addEventListener('submit', event => { event.preventDefault(); doLogin(); });
+$('hurl').addEventListener('input', () => {
+  signinError('');
+  const typed = $('hurl').value.trim();
+  $('shost').textContent = typed || HOST;
+});
 $('pw').addEventListener('input', () => signinError(''));
 $('pweye').addEventListener('click', () => {
   const pw = $('pw'), button = $('pweye'), visible = pw.type === 'password'; pw.type = visible ? 'text' : 'password';
@@ -207,6 +222,15 @@ export function wake() {
 }
 export function handshake(fx) { if (fx.snapshot && S.state && screen !== 'main') show('main'); return true; }
 export async function boot() {
-  try { config = await loadConfig(); if (HOST && HOST !== config.host_url) { authSession++; clearLastError(); } HOST = config.host_url; if (sessionStorage.getItem(accessKeyName(HOST))) await connect(); else signin(); }
+  try {
+    config = await loadConfig();
+    const initial = resolveInitialHost(config.host_url, {
+      search: globalThis.location?.search || '',
+      saved: sessionStorage.getItem(HOST_URL_STORAGE) || '',
+    });
+    if (HOST && HOST !== initial) { authSession++; clearLastError(); }
+    HOST = initial;
+    if (sessionStorage.getItem(accessKeyName(HOST))) await connect(); else signin();
+  }
   catch (error) { halted = true; gate(error.message, true); }
 }

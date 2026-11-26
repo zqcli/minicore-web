@@ -90,14 +90,18 @@
     <p class="sub">on <b id="shost"></b></p>
     <div id="snote" class="note" role="status" hidden><svg viewBox="0 0 24 24" class="ic sm"><use href="#i-info"/></svg><span></span></div>
     <form id="sf" novalidate>
-      <label for="pw">Host access key</label>
+      <label for="hurl">Host URL</label>
+      <div class="field" id="hurlf">
+        <input id="hurl" name="host_url" type="url" inputmode="url" autocomplete="url" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" placeholder="wss://host:8443/" aria-describedby="serr shelp">
+      </div>
+      <label for="pw" class="mt16">Host access key</label>
       <div class="field" id="pwf">
         <input id="pw" name="access_key" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Host access key" aria-describedby="serr shelp">
         <button type="button" id="pweye" class="ib" aria-label="Show access key" aria-pressed="false"><svg viewBox="0 0 24 24" class="ic"><use href="#i-eye"/></svg></button>
       </div>
       <div id="serr" class="ferr" role="alert" hidden></div>
       <button id="sgo" class="btn primary block" type="submit"><span class="spin" hidden></span><span>Connect</span></button>
-      <p class="help" id="shelp">Enter the access key configured for this MiniCore Host.</p>
+      <p class="help" id="shelp">Enter the Host URL (wss://) and access key for your MiniCore Host or TUI /remote session.</p>
     </form>
   </div>
 </section>

@@ -97,6 +97,7 @@ input.tf:focus{border-color:var(--ac);box-shadow:0 0 0 3px var(--acs)}
 .field.bad{border-color:var(--er);box-shadow:0 0 0 4px var(--ers)}
 .field.shake{animation:shake .32s ease}
 .field input{flex:1;min-width:0;height:100%;border:0;background:none;padding:0 0 0 16px;font-size:max(17px,1rem);letter-spacing:.02em}
+.field input:last-child{padding-right:16px}
 .field input::placeholder{color:var(--tx3);letter-spacing:0}
 .field .ib{color:var(--tx3);margin-right:5px}
 .ferr{display:flex;gap:6px;align-items:center;margin:8px 4px 0;font-size:var(--t14);line-height:1.4;color:var(--er)}

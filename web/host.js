@@ -14,6 +14,18 @@ export function endpoint(value) {
   if (url.protocol !== 'wss:' || url.username || url.password || url.hash || url.search) throw new Error('Host URL must be a wss:// address without credentials, query, or fragment');
   return url.href;
 }
+export const HOST_URL_STORAGE = 'minicore.host_url';
+export function resolveInitialHost(defaultUrl, { search = '', saved = '' } = {}) {
+  const param = new URLSearchParams(search).get('host')?.trim();
+  if (param) {
+    try { return endpoint(param); } catch {}
+  }
+  const stored = saved?.trim();
+  if (stored) {
+    try { return endpoint(stored); } catch {}
+  }
+  return endpoint(defaultUrl);
+}
 export const accessKeyName = url => 'minicore.access:' + endpoint(url);
 export async function loadConfig(fetcher = globalThis.fetch) {
   const response = await fetcher('./config.json', { cache: 'no-store', credentials: 'same-origin' });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { HostConnection, OutputBuffer, accessKeyName, endpoint, loadConfig, newId } from '../web/host.js';
+import { HostConnection, OutputBuffer, accessKeyName, endpoint, loadConfig, newId, resolveInitialHost } from '../web/host.js';
 
 class Socket {
   static instances = [];
@@ -27,6 +27,9 @@ test('only secure endpoints and endpoint-scoped session keys are accepted', asyn
   await assert.rejects(loadConfig(async () => ({ ok: true, json: async () => ({ host_url: 'wss://host.test', access_key: 'never public' }) })), /must not/);
   assert.match(newId(), /^[0123456789abcdefghjkmnpqrstvwxyz]{20}$/);
   assert.equal(new Set(Array.from({ length: 100 }, () => newId())).size, 100);
+  assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?host=wss://override.test:8443/' }), 'wss://override.test:8443/');
+  assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?host=ws://insecure.test/', saved: 'wss://saved.test/ws' }), 'wss://saved.test/ws');
+  assert.equal(resolveInitialHost('wss://default.test/ws', { search: '?access_key=ignored', saved: 'ws://bad' }), 'wss://default.test/ws');
 });
 
 test('concurrent responses, unknown faults and one timed-out call preserve the connection', async t => {
