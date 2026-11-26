@@ -16,7 +16,7 @@ function onMessage(msg, fx) {
     const target = Object.fromEntries(['host_id', 'host_incarnation', 'agent_id', 'session_id', 'load_id', 'turn_id'].filter(key => msg[key] != null).map(key => [key, msg[key]]));
     rememberError({ text: msg.data.fault?.message ?? msg.data.reason ?? 'Turn failed', target, ...(msg.data.fault && { fault: msg.data.fault }) });
   }
-  if (fx.welcome) resetTasks();
+  if (fx.welcome) resetTasks(true);
   if (fx.newSession) onNewSession();
   if (fx.dirty) markDirty(fx.dirty);
   if (fx.state || fx.welcome) renderState();

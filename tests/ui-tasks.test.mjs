@@ -214,6 +214,18 @@ test('a retired viewer cannot replace the selected child or hide observation fai
   f.ctx.resetTasks(); assert.equal(f.watchers[1].closed, true); assert.equal(f.current(), null);
 });
 
+test('welcome reset keeps an open Tasks panel for the same active parent and closes a stale host panel', () => {
+  const f = fixture(); f.ctx.openTasks(f.a);
+  assert.ok(f.current());
+  f.ctx.resetTasks(true);
+  assert.ok(f.current(), 'same host and parent panel stays open across welcome');
+  assert.equal(f.watchers[0].closed, false);
+  f.S.state.host = { ...f.host, host_incarnation: 'next-incarnation' };
+  f.ctx.resetTasks(true);
+  assert.equal(f.current(), null, 'stale incarnation panel still closes');
+  assert.equal(f.watchers[0].closed, true);
+});
+
 test('copy includes only assistant answers from this association’s child Turns', () => {
   const f = fixture(); f.ctx.openTasks(f.a); const p = f.current();
   f.watchers[0].callback(f.data('task-a', { blocks: [

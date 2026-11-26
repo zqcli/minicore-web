@@ -801,8 +801,9 @@ export function renderTasks() {
   else paint(ctx);
 }
 
-export function resetTasks() {
+export function resetTasks(keepCurrent = false) {
   for (const draft of drafts.values()) if (draft.pending) { draft.pending = null; draft.warning = true; }
+  if (keepCurrent && panel && sameTarget(parentTarget(), panel.parent)) return;
   if (panel) panel.modal.close(true);
   if (entry) entry.hidden = true;
 }
