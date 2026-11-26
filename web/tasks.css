@@ -1,12 +1,12 @@
 /* Live Async Tasks entry strip above main composer */
 .tasks-entry{display:flex;min-width:0;padding:0 0 6px}
 .tasks-entry[hidden]{display:none}
-.tasks-entry-button{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:6px 10px 6px 12px;border-radius:var(--r2);border:1px solid var(--line);background:var(--bg2);color:var(--tx2);font-size:var(--t13);font-weight:500;text-align:left;transition:background var(--fast),border-color var(--fast),color var(--fast)}
+.tasks-entry-button{display:flex;align-items:center;gap:8px;width:100%;min-height:34px;padding:5px 10px 5px 12px;border-radius:var(--r2);border:1px solid var(--line);background:var(--bg2);color:var(--tx2);font-size:var(--t13);font-weight:500;text-align:left;transition:background var(--fast),border-color var(--fast),color var(--fast)}
 .tasks-entry-button:hover{background:var(--fill);border-color:var(--line2);color:var(--tx)}
 .tasks-entry-button:focus-visible{outline:none;border-color:var(--ac);box-shadow:0 0 0 2px var(--acs)}
-.tasks-entry-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--ok)}
-.tasks-entry[data-tone=live] .tasks-entry-button{border-color:color-mix(in srgb,var(--ac) 28%,var(--line));background:var(--acs);color:var(--tx)}
-.tasks-entry[data-tone=live] .tasks-entry-dot{background:var(--ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 22%,transparent);animation:taskpulse 1.8s ease-in-out infinite}
+.tasks-entry-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ok)}
+.tasks-entry[data-tone=live] .tasks-entry-button{border-color:color-mix(in srgb,var(--ac) 24%,var(--line));background:var(--bg2);color:var(--tx)}
+.tasks-entry[data-tone=live] .tasks-entry-dot{background:var(--ac);box-shadow:0 0 0 3px color-mix(in srgb,var(--ac) 20%,transparent);animation:taskpulse 1.8s ease-in-out infinite}
 .tasks-entry[data-tone=warn] .tasks-entry-button,.tasks-entry[data-unconfirmed=true] .tasks-entry-button{border-color:color-mix(in srgb,var(--wac) 35%,var(--line));background:var(--was);color:var(--wa);font-weight:600}
 .tasks-entry[data-tone=warn] .tasks-entry-dot,.tasks-entry[data-unconfirmed=true] .tasks-entry-dot{background:var(--wac);animation:taskpulse 1.4s ease-in-out infinite}
 .tasks-entry[data-tone=err] .tasks-entry-button{border-color:color-mix(in srgb,var(--er) 30%,var(--line));background:var(--ers);color:var(--er)}
@@ -84,6 +84,8 @@
 .tasks-subtitle[data-status=running]{color:var(--ac)}
 .tasks-subtitle[data-status=needs_input]{color:var(--wa)}
 .tasks-subtitle[data-status=failed]{color:var(--er)}
+.tasks-from-link{display:inline;color:var(--ac);font-weight:500;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px}
+.tasks-from-link:hover{text-decoration-style:solid}
 
 /* Compact action cluster inside detail header */
 .tasks-tools{flex:none;display:flex;align-items:center;gap:4px}

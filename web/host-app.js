@@ -1,6 +1,7 @@
 import * as MC from './core.js';
 import { HostError, newId, sourceKey } from './host.js';
 import { SessionObservation, sessionKey, sessionTarget, sessionView, statusView, interactionView, faultText, mergeSessionState } from './host-state.js';
+import { associationKey, mergeDelegations } from './tasks-state.js';
 
 const clone = value => value == null ? value : structuredClone(value);
 const categories = ['state', 'output', 'completion', 'message', 'interaction'];
@@ -24,7 +25,7 @@ export class HostApplication {
   constructor(store, emit = () => {}) {
     this.S = store; this.emit = emit; this.client = null; this.config = null; this.observation = null;
     this.stream = null; this.hostStream = null; this.navigation = 0; this.work = new Map(); this.changes = new Map();
-    this.catalog = null; this.sessionStates = new Map(); this.compactionFailures = new Set();
+    this.catalog = null; this.sessionStates = new Map(); this.delegations = new Map(); this.compactionFailures = new Set();
   }
   notify(fx = {}, event = null) { MC.syncReply(this.S); this.emit(event, { state: true, ...fx }); }
   get online() { return !!this.client?.online; }
@@ -36,7 +37,7 @@ export class HostApplication {
   }
   async initialize(client, config) {
     if (!this.client || this.client.info?.host_id !== client.info.host_id || this.client.info?.host_incarnation !== client.info.host_incarnation) this.compactionFailures.clear();
-    this.client = client; this.config = config; this.work.clear(); this.catalog = null; this.sessionStates.clear();
+    this.client = client; this.config = config; this.work.clear(); this.catalog = null; this.sessionStates.clear(); this.delegations.clear();
     this.observation = null;
     if (this.S.state) { this.S.state.can_operate = !!client.info.can_operate; this.notify(); }
     const previous = this.S.state?.session;
@@ -47,7 +48,7 @@ export class HostApplication {
     this.S.state = { host, can_operate: client.info.can_operate, agents: agents.items, selected_agent_id: selected || null, agent: null,
       models: models.map(m => ({ ...m, id: m.model, name: m.model, reasoning: m.supported_reasoning })), tools,
       initial_agent: clone(config.initial_agent || null), profiles: [], commands: config.templates.map(t => ({ name: t.name, description: t.description || '', hint: '[args]' })),
-      sessions: [], session: null, draft: { agent_id: selected, workspace: '', model: '', reasoning: 'auto', overrides: {} },
+      sessions: [], delegations: [], session: null, draft: { agent_id: selected, workspace: '', model: '', reasoning: 'auto', overrides: {} },
       status: { ...EMPTY_STATUS }, queue: [], interaction: null, background: { approval: 0, running: 0 }, observation_error: null };
     this.installAgents(agents.items);
     const hostStream = await client.subscribe({ scope: { kind: 'host', host_id: host.host_id }, categories: ['state'] }, {
@@ -158,6 +159,11 @@ export class HostApplication {
     if (!state || event.host_id !== state.host.host_id || event.host_incarnation !== state.host.host_incarnation) return;
     const key = sessionKey(event), previous = this.sessionStates.get(key), data = mergeSessionState(previous, event.data);
     this.sessionStates.set(key, data);
+    if (data.delegation?.parent?.session_id && data.delegation?.child?.session_id && data.delegation?.task_message_id) {
+      const dkey = associationKey(data.delegation);
+      const merged = mergeDelegations(this.delegations.has(dkey) ? [this.delegations.get(dkey)] : [], [data.delegation])[0];
+      if (merged) { this.delegations.set(dkey, merged); state.delegations = [...this.delegations.values()]; }
+    }
     if (deleted(data)) {
       state.sessions = state.sessions.filter(row => row.id !== event.session_id || row.agent_id !== event.agent_id);
       if (state.session?.id === event.session_id && state.session?.agent_id === event.agent_id) this.newDraft(state.session.workspace, state.selected_agent_id);

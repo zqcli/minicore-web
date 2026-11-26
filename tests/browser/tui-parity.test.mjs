@@ -17,8 +17,8 @@ for (const mobile of [false, true]) test(`Tasks preserves parent and child draft
     await send(page, 'Run two independent tasks');
     const parentTarget = f.requests.find(r => r.method === 'message.send').params.target;
     (await f.provider.next()).tools([
-      { id: 'task-a', name: 'agent', arguments: { action: 'create', resource: 'session', text: 'Task A 中文🙂' } },
-      { id: 'task-b', name: 'agent', arguments: { action: 'create', resource: 'session', text: 'Task B independent' } },
+      { id: 'task-a', name: 'agent', arguments: { action: 'create', resource: 'session', mode: 'persistent', text: 'Task A 中文🙂' } },
+      { id: 'task-b', name: 'agent', arguments: { action: 'create', resource: 'session', mode: 'persistent', text: 'Task B independent' } },
     ]);
     const requests = [await f.provider.next(), await f.provider.next(), await f.provider.next()];
     const parent = requests.find(r => r.body.messages.some(m => m.role === 'tool' && m.tool_call_id === 'task-a'));

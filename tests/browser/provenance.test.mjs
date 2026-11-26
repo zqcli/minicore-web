@@ -52,7 +52,7 @@ test('real child results keep Agent provenance in the queued tray, live actions 
     await send(page, 'Delegate a task and preserve the original child source');
     const task = 'Return a real controlled child result';
     (await f.provider.next()).tools([{ id: 'browser-child-create', name: 'agent', arguments: {
-      action: 'create', resource: 'session', text: task,
+      action: 'create', resource: 'session', mode: 'persistent', text: task,
     } }]);
     // The child request and the parent's continuation can arrive in either order.
     const pending = [await f.provider.next(), await f.provider.next()];
@@ -96,8 +96,11 @@ test('real child results keep Agent provenance in the queued tray, live actions 
     await checkAgentMessage(f, notification, 'provenance-agent-actions-desktop');
 
     stage = 'switch Session and reopen canonical history';
-    await page.locator('[data-k="s' + childTarget.session_id + '"]').click();
-    await page.locator('.srow.cur .sid[title="' + childTarget.session_id + '"]').waitFor();
+    assert.equal(await page.locator('[data-k="s' + childTarget.session_id + '"]').count(), 0, 'delegated child Sessions stay out of the sidebar');
+    await page.locator('.tasks-entry-button').click();
+    const tasksDialog = page.getByRole('dialog', { name: 'Async Tasks', exact: true });
+    await tasksDialog.getByRole('button', { name: 'Open child Session', exact: true }).click();
+    await tasksDialog.waitFor({ state: 'detached' });
     await page.locator('#blocks').getByText(childAnswer, { exact: true }).waitFor();
     await page.locator('[data-k="s' + parentId + '"]').click();
     await page.locator('.srow.cur .sid[title="' + parentId + '"]').waitFor();

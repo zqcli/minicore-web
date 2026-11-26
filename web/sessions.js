@@ -82,7 +82,8 @@ function sessionControlRows(m, target) {
   ];
 }
 function parentSessionTarget(target) {
-  const parent = targetSession(target)?.state?.delegation?.parent;
+  const session = targetSession(target);
+  const parent = session?.state?.delegation?.parent || session?.delegated_by;
   if (typeof parent?.agent_id !== 'string' || !parent.agent_id.trim() || typeof parent.session_id !== 'string' || !parent.session_id.trim()
     || (parent.agent_id === target.agent_id && parent.session_id === target.session_id)) return null;
   return { host_id: target.host_id, host_incarnation: target.host_incarnation, agent_id: parent.agent_id, session_id: parent.session_id };
@@ -122,7 +123,7 @@ export function openSettings() {
           h('button', { class: 'row flat', disabled: !lastError(), onclick: openLastError }, icon('warn', 'ri'), rowText('Last error', 'View the most recent error in this tab'))),
         h('h3', 'sec2', 'About'), h('div', 'list',
           h('div', 'row flat', rowText('Host'), h('span', 'val', HOST)),
-          h('div', 'row flat', rowText('MiniCore Web'), h('span', 'val', '0.12.15')),
+          h('div', 'row flat', rowText('MiniCore Web'), h('span', 'val', '0.12.16')),
           inst === 'prompt' && h('button', { class: 'row flat', onclick: installApp }, icon('down', 'ri'), rowText('Install app', 'Open MiniCore from your home screen')),
           inst === 'ios' && h('div', 'row flat', icon('share', 'ri'), rowText('Install app', 'Share → Add to Home Screen'),
             h('button', { class: 'ib s', 'aria-label': 'Dismiss', onclick: () => { localStorage.setItem('minicore.installHint', '1'); refreshSheets(); } }, icon('x', 'sm')))),
@@ -449,15 +450,17 @@ export function closeNav() {
 nav.addEventListener('pointerenter', () => { navLook = true; });
 nav.addEventListener('pointerleave', () => { navLook = false; if (!nav.contains(document.activeElement)) { frozen = null; renderNav(); } });
 nav.addEventListener('focusout', () => setTimeout(() => { if (!navLook && !nav.contains(document.activeElement) && wide.matches) { frozen = null; renderNav(); } }));
+const isDelegatedSession = x => !!(x?.delegated_by || x?.delegation_root || x?.state?.delegation);
 export function renderNav() {
   if (!navShown() || !S.state) return;
   const s = S.state;
   set(nav.querySelector('.nhead small'), 'textContent', HOST);
-  if (s.sessions !== pinsSeen) { pinsSeen = s.sessions; const kept = MC.prunePins(pins, s.sessions); if (kept !== pins) { pins = kept; savePins(); } }
-  const lay = MC.sessionLayout(s.sessions, query, frozen, pins), searching = query.trim() !== '', now = hostNow();
+  const visible = s.sessions.filter(x => !isDelegatedSession(x));
+  if (s.sessions !== pinsSeen) { pinsSeen = s.sessions; const kept = MC.prunePins(pins, visible); if (kept !== pins) { pins = kept; savePins(); } }
+  const lay = MC.sessionLayout(visible, query, frozen, pins), searching = query.trim() !== '', now = hostNow();
   if (nav.classList.contains('on') || navLook || nav.contains(document.activeElement)) frozen = lay.order;
   // Only a workspace group marks recent sessions, and not the open one: the others already stand out and that one is in front.
-  const row = recent => x => [x.id, x.title, x.workspace, x.current, x.live && x.status, x.unseen, MC.relTime(Date.parse(x.updated_at), now, tz()), failed.has(x.id), recent && !x.current && MC.recent(x, now), x.agent_id, !!x.state?.delegation];
+  const row = recent => x => [x.id, x.title, x.workspace, x.current, x.live && x.status, x.unseen, MC.relTime(Date.parse(x.updated_at), now, tz()), failed.has(x.id), recent && !x.current && MC.recent(x, now), x.agent_id];
   listPart({
     groups: lay.groups.map(g => {
       const v = MC.groupRows(g.items, g.level < 3 || searching || moreWs.has(g.ws));
@@ -479,16 +482,16 @@ function renderList(l) {
     !g.closed && g.hidden > 0 && h('button', { class: 'gmore', 'data-k': 'x' + encodeURIComponent(g.ws) }, 'Show ' + g.hidden + ' more')]);
 }
 // Rows of Needs you and Running show no time; the ones in Pinned have no folder header, so theirs is in the tooltip.
-function sessionRow([id, title, ws, current, status, unseen, rel, bad, recent, agent, delegated], pinned, inPins) {
+function sessionRow([id, title, ws, current, status, unseen, rel, bad, recent, agent], pinned, inPins) {
   const shape = status === 'approval' ? h('span', { class: 'sst warn', title: 'Needs you' }, icon('hand', 'sm'))
     : status === 'running' || status === 'compacting' ? h('span', 'sst', spin('sm'))
     : bad ? h('span', { class: 'sst er', title: 'Last turn failed' }, icon('alert', 'sm'))
     : unseen ? h('span', 'sst', h('i', 'ndot'))
     : recent ? h('span', { class: 'sst', title: MC.finishedText(rel) }, h('i', 'rdot')) : h('span', 'sst');
-  return h('div', 'srow' + (current ? ' cur' : '') + (delegated ? ' child' : ''), h('button', {
+  return h('div', 'srow' + (current ? ' cur' : ''), h('button', {
     class: 'sopen', 'data-k': 's' + id, 'aria-current': current ? 'page' : null, title: MC.titled(title) + (inPins ? '\n' + MC.tilde(ws) : ''),
     'aria-label': MC.titled(title) + ', Session ' + id + (agent ? ', Agent ' + agent : '') + ', ' + MC.basename(ws) + (status === 'approval' ? ', needs you' : status === 'running' ? ', running' : recent ? ', ' + MC.finishedText(rel) : ''),
-  }, pendingRow === id ? h('span', 'sst', spin('sm')) : shape, delegated && h('span', { class: 'subtag', 'aria-hidden': 'true' }, 'sub'), rowText(MC.titled(title)), h('span', { class: 'sid', title: id, 'aria-hidden': 'true' }, id.slice(0, 8)), h('span', 'stime' + (pinned ? ' workspace' : '') + (recent ? ' recent' : ''), rel)),
+  }, pendingRow === id ? h('span', 'sst', spin('sm')) : shape, rowText(MC.titled(title)), h('span', { class: 'sid', title: id, 'aria-hidden': 'true' }, id.slice(0, 8)), h('span', 'stime' + (pinned ? ' workspace' : '') + (recent ? ' recent' : ''), rel)),
   h('button', { class: 'ib more', 'data-k': 'm' + id, 'aria-label': 'Actions for ' + MC.titled(title) + ', Session ' + id, 'aria-haspopup': 'dialog' }, icon('more')));
 }
 (() => {
@@ -674,7 +677,8 @@ function renderNew() {
   ];
 }
 export function stepSession(d) {
-  const list = MC.sessionLayout(S.state.sessions, '', frozen, pins).groups.flatMap(g => g.items), i = list.findIndex(x => x.current), x = list[i + d];
+  const visible = S.state.sessions.filter(x => !isDelegatedSession(x));
+  const list = MC.sessionLayout(visible, '', frozen, pins).groups.flatMap(g => g.items), i = list.findIndex(x => x.current), x = list[i + d];
   if (x && !pendingRow && intent(MC.intents.openSession(x.id))) pendingRow = x.id;
 }
 export function settle(id) { const was = pendingRow === id; if (was) pendingRow = null; return was; }

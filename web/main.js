@@ -60,7 +60,10 @@ function connectionLost() {
 function renderBar() {
   const s = S.state, c = viewed(), badge = s.background.approval;
   set($('title'), 'textContent', s.session ? MC.titled(s.session.title) : 'New session');
-  set($('sub'), 'textContent', [MC.basename(c.workspace), s.session && s.session.branch].filter(Boolean).join(' · '));
+  const delegatedBy = s.session?.delegated_by || s.session?.state?.delegation?.parent;
+  const subParts = [MC.basename(c.workspace), s.session && s.session.branch];
+  if (delegatedBy?.session_id) subParts.push('Task · from #' + delegatedBy.session_id.slice(0, 8));
+  set($('sub'), 'textContent', subParts.filter(Boolean).join(' · '));
   const m = $('menu'), old = m.querySelector('.dotn');
   if (badge && (!old || old.textContent !== String(badge))) {
     const d = h('span', 'dotn' + (old && +old.textContent < badge ? ' pop' : ''), String(badge));
@@ -84,7 +87,6 @@ $('title').addEventListener('click', () => {
 });
 $('title').addEventListener('dblclick', () => $('log').scrollTo({ top: 0 }));
 $('menu').addEventListener('click', openNav);
-$('tasksb')?.addEventListener('click', () => openTasks());
 $('newb').addEventListener('click', () => openNew());
 $('moreb').addEventListener('click', openSessionMenu);
 

@@ -69,7 +69,7 @@ function orderedRows(rows, filter, statusFilter = 'all') {
     if (statusFilter && statusFilter !== 'all' && row.status !== statusFilter) return false;
     if (!query) return true;
     const a = row.association || {}, t = row.target || {};
-    return [row.title, row.agentName, row.status, row.label, t.agent_id, t.session_id, a.task_message_id, a.origin?.turn_id, a.origin?.tool_call_id]
+    return [row.title, row.taskName, row.promptText, row.dispatchedBy, row.agentName, row.status, row.label, t.agent_id, t.session_id, a.parent?.session_id, a.task_message_id, a.origin?.turn_id, a.origin?.tool_call_id]
       .some(value => String(value || '').toLocaleLowerCase().includes(query));
   }).sort((a, b) => (priorities[a.row.status] ?? 7) - (priorities[b.row.status] ?? 7) || a.index - b.index).map(item => item.row);
 }
@@ -410,8 +410,8 @@ function runNode(ctx, fold) {
     ctx.runs.set(key, node);
   }
   const summary = MC.foldText(fold);
-  const meta = [fold.tools ? MC.plural(fold.tools, 'tool') : '', fold.failed ? fold.failed + ' failed' : '', fold.latest?.text || ''].filter(Boolean).join(' · ');
-  const signature = JSON.stringify([summary, meta, !!fold.latest?.run]);
+  const meta = [fold.tools ? MC.plural(fold.tools, 'tool') : '', fold.failed ? fold.failed + ' failed' : '', !expanded && fold.latest?.text || ''].filter(Boolean).join(' · ');
+  const signature = JSON.stringify([summary, meta, !!fold.latest?.run, expanded]);
   if (node._signature !== signature) {
     fill(node,
       fold.latest?.run ? h('span', 'tasks-run-ic run', spin('sm')) : h('span', 'tasks-run-ic', icon('layers', 'xs')),
@@ -557,7 +557,7 @@ function paintList(ctx) {
     h('strong', '', row.title || 'Delegated task'),
     h('span', 'tasks-row-meta',
       h('span', 'tasks-pill ' + row.status, labelOf(row)),
-      h('small', '', [row.agentName || row.target.agent_id, row.target.session_id?.slice(0, 8)].filter(Boolean).join(' · ')))),
+      h('small', '', [row.dispatchedBy ? 'from ' + row.dispatchedBy : '', '#' + row.target.session_id?.slice(0, 8)].filter(Boolean).join(' · ')))),
   icon('chev', 'xs tasks-row-chev')))
     : h('p', 'tasks-empty', ctx.filter.trim() || ctx.statusFilter !== 'all' ? 'No matching tasks.' : 'No tasks in the loaded conversation.'));
   ctx.listBody.scrollTop = scroll;
@@ -596,7 +596,13 @@ function paintMeta(ctx) {
   const titleText = row.title || 'Delegated task';
   ctx.heading.textContent = titleText;
   ctx.heading.title = titleText;
-  ctx.subheading.textContent = [labelOf(row), row.agentName || row.target.agent_id, '#' + row.target.session_id.slice(0, 8)].filter(Boolean).join(' · ');
+  const subParts = [labelOf(row), row.agentName || row.target.agent_id, '#' + row.target.session_id.slice(0, 8)].filter(Boolean);
+  if (row.dispatchedBy && !row.isDirect && row.dispatchedByTaskKey) {
+    fill(ctx.subheading, subParts.join(' · ') + ' · ',
+      h('button', { class: 'tasks-from-link', title: 'Inspect dispatcher task', onclick: () => selectTask(ctx, row.dispatchedByTaskKey, true) }, 'from ' + row.dispatchedBy));
+  } else {
+    ctx.subheading.textContent = [...subParts, row.dispatchedBy ? 'from ' + row.dispatchedBy : ''].filter(Boolean).join(' · ');
+  }
   ctx.subheading.setAttribute('data-status', row.status);
   const noteParts = [];
   if (row.isCurrent === false && row.childPresent !== false) noteParts.push('Full child Session; its current activity may belong to another task.');
@@ -610,7 +616,7 @@ function paintMeta(ctx) {
   ctx.earlier.disabled = !!ctx.pageRequest || !!view.loading;
   ctx.newer.hidden = end >= length;
   ctx.refresh.disabled = !ctx.viewer || !online();
-  ctx.origin.disabled = !row.association?.origin || typeof actions.gotoTaskOrigin !== 'function';
+  ctx.origin.disabled = row.isDirect === false || !row.association?.origin || typeof actions.gotoTaskOrigin !== 'function';
   ctx.open.disabled = !online() || (row.childPresent === false && !!view.error);
   ctx.approval.hidden = !view.interaction;
   ctx.approvalText.textContent = row.isCurrent === false ? 'This child Session needs input; it may belong to another task.' : 'This child Session needs input.';
@@ -781,14 +787,6 @@ export function renderTasks() {
     const text = entry.querySelector('.tasks-entry-text');
     if (text) text.textContent = summaryText;
   }
-  const barBtn = $('tasksb');
-  if (barBtn) {
-    barBtn.hidden = !rows.length && !retained;
-    barBtn.setAttribute('data-tone', tone);
-    barBtn.setAttribute('aria-label', summaryText);
-    const badge = barBtn.querySelector('.tasks-bar-count');
-    if (badge) badge.textContent = String(rows.length || retained);
-  }
   const ctx = panel;
   if (!ctx) return;
   if (!sameTarget(parent, ctx.parent)) { ctx.modal.close(true); return; }
@@ -807,6 +805,4 @@ export function resetTasks() {
   for (const draft of drafts.values()) if (draft.pending) { draft.pending = null; draft.warning = true; }
   if (panel) panel.modal.close(true);
   if (entry) entry.hidden = true;
-  const barBtn = $('tasksb');
-  if (barBtn) barBtn.hidden = true;
 }

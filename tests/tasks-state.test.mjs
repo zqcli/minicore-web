@@ -55,3 +55,37 @@ test('urgency uses native current interaction and blockers; cancelled is not fai
   assert.equal(rows[0].association.task_message_id, 'task');
   assert.equal(rows[1].status, 'cancelled'); assert.match(taskSummary(rows), /1 need input/); assert.doesNotMatch(taskSummary(rows), /failed/);
 });
+
+test('nested grandchild tasks flatten under root with explicit names and dispatcher attribution', () => {
+  const grandchild = { agent_id: 'agent', session_id: 'grandchild01' };
+  const l1 = association('task-l1', { root: parent, name: 'researcher' });
+  const l2 = association('task-l2', {
+    parent: child,
+    root: parent,
+    child: grandchild,
+    name: 'git-audit',
+    completion: { turns: [{ outcome: 'completed' }], discarded_inputs: [] },
+  });
+  const s = {
+    host,
+    agents: [{ id: 'agent', name: 'Assistant' }],
+    session: { ...parent, id: 'parent' },
+    sessions: [
+      { ...child, id: child.session_id, title: 'researcher', state: { delegation: l1, active_turn_id: 'child-turn', pending_interactions: [] } },
+    ],
+    // Grandchild was ephemeral memory mode and already closed, retained via host-level delegations cache.
+    delegations: [l1, l2],
+  };
+  const rows = taskRows(s, [block(l1)]);
+  assert.equal(rows.length, 2);
+  const r1 = rows.find(r => r.association.task_message_id === 'task-l1');
+  const r2 = rows.find(r => r.association.task_message_id === 'task-l2');
+  assert.equal(r1.title, 'researcher');
+  assert.equal(r1.isDirect, true);
+  assert.equal(r1.dispatchedBy, 'Main');
+  assert.equal(r2.title, 'git-audit');
+  assert.equal(r2.isDirect, false);
+  assert.equal(r2.dispatchedBy, 'researcher (#child)');
+  assert.equal(r2.dispatchedByTaskKey, r1.key);
+  assert.equal(r2.status, 'completed');
+});

@@ -32,7 +32,9 @@ export async function login(page, url) {
   await page.locator('#app').waitFor({ state: 'visible' });
 }
 export async function bootstrap(page, workspace) {
-  await page.locator('#newb').click();
+  const sideNew = page.locator('#nav .nnew');
+  if (await sideNew.isVisible()) await sideNew.click();
+  else await page.locator('#newb').click();
   const sheet = page.getByRole('dialog', { name: 'New session', exact: true });
   if (await sheet.locator('button[data-k="start"]').isDisabled()) {
     await sheet.locator('button[data-k="n' + workspace + '"]').click();
