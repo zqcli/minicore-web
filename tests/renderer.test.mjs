@@ -230,7 +230,7 @@ test('the slash list filters by name with prefix matches first and templates bef
   const names = text => plain(MC.slashMenu(text, commands)).map(c => c.name);
   assert.deepEqual(names('/').slice(0, 3), ['fix-tests', 'review', 'new']);
   assert.ok(names('/').includes('settings'));
-  assert.deepEqual(names('/re'), ['review', 'rename', 'children']);
+  assert.deepEqual(names('/re'), ['review', 'rename']);
   assert.deepEqual(names('/ss'), ['session', 'sessions']);
   assert.deepEqual(names('/s').slice(0, 3), ['session', 'sessions', 'settings']);
   assert.deepEqual(names('/fix'), ['fix-tests']);

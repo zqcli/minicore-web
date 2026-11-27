@@ -221,7 +221,7 @@ function builtin(c) {
     case 'find': return openFind();
     case 'session': return openInfo();
     case 'sessions': return openNav();
-    case 'tasks': case 'children': return actions.tasks?.();
+    case 'tasks': return actions.tasks?.();
     case 'copy': { const b = [...S.blocks].reverse().find(x => x.type === 'assistant' && x.text); return b ? copyText(b.text) : toast('No answer to copy yet'); }
     case 'settings': return openSettings();
     case 'help': return openHelp();

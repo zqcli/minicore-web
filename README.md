@@ -3,7 +3,7 @@
 MiniCore Web 0.12.16 是 MiniCore Host 的独立静态网页客户端。界面迁移自
 minicore-tui 0.9.9 的网页，保留原有布局、样式、增量 Markdown、工具卡片和
 桌面／手机交互，直接使用 Host 原生 WSS JSON-RPC，支持连接独立 Host 或在
-`minicore-tui` 中通过 `/remote`（别名 `/wss`）按需开放的内嵌 Host（含反向代理 /
+`minicore-tui` 中通过 `/remote`按需开放的内嵌 Host（含反向代理 /
 Cloudflare 代理转 `wss://` 场景）。登录页可直接编辑 Host URL（`ws://...` 或 `wss://...`），也支持
 通过 `?host=wss://...` 预填地址（从不从 URL 接受密钥）。
 
@@ -41,7 +41,7 @@ minicore-host \
 
 Host 持有 Agent、Session、Turn、工具、审批、配置和持久化。
 这里使用独立 Host 的 WSS 服务，升级 TUI 不会替换这个独立 Host。
-minicore-tui 0.12.16 可通过 `/remote`（别名 `/wss`）开放内嵌 Host 的 WebSocket；
+minicore-tui 0.12.16 可通过 `/remote`开放内嵌 Host 的 WebSocket；
 两个 Host 进程仍不能共用同一数据根目录。
 
 ### 2. 配置并启动 Web
@@ -87,7 +87,7 @@ npm start
 
 打开 `http://127.0.0.1:8080/`，输入 Host 访问密钥。可用 `MINICORE_WEB_PORT`
 修改本地静态服务端口。当前默认连接 `ws://127.0.0.1:8443/`；
-使用 TUI 内嵌 Host 时，先运行 `/remote`（或 `/wss`），再输入其弹层显示的访问密钥。
+使用 TUI 内嵌 Host 时，先运行 `/remote`，再输入其弹层显示的访问密钥。
 
 Host 为空时，点击 **New session**，检查初始 Agent 设置、选择目录并点击 **Start**。
 Web 会创建一个 Agent 及其默认 Session。启用本地工具需要工作目录，因此首次选择的目录
@@ -133,7 +133,7 @@ PWA 只缓存本站点作用域内的应用资源；不缓存配置、Host 访�
 - 对话从当前 Turn 的第一步开始显示 **Working**，用户 steer 划分新的工作段，
   子 Agent 通知不会划分。完成后收为 **Worked**；最终回答正文留在外面，最终推理
   仍在组内。失败原因和部分／恢复提示保持可见，查找会打开对应的折叠内容。
-- Session 菜单、`/tasks` 和 `/children` 打开 **Async Tasks**。宽屏为搜索列表和
+- Session 菜单和 `/tasks` 打开 **Async Tasks**。宽屏为搜索列表和
   子会话预览两栏，手机可在列表和详情间切换。原生 `completion` 才代表任务收尾；
   派发成功、子会话空闲或最近一轮回答都不会被当作任务完成。
 - 预览独立订阅选中的子会话，不替换父会话、父草稿或其阅读位置。可在详情内

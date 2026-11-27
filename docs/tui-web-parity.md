@@ -30,7 +30,7 @@ TUI 侧是代码／文档比对，不声称运行过该脏工作树的 TUI 二�
 | 流式性能与诊断 | 折叠不能破坏增量 Markdown，或遮住 partial／recovery／失败信息 | 主对话与子预览共享增量 Markdown；复用稳定节点，闭合组不挂载隐藏正文。摘要有界，部分／恢复提示仍可见，仅真实当前 thinking／tool 显示运行 spinner。 |
 | 原生委派关联 | 既有 live 工具／历史投影会丢失 `delegations` | 保留工具状态、完成事件与绑定消息的原生关联，并合并实际输入及收尾事实；不用 JSON 解析、最近回答或空闲状态推测任务。 |
 | 任务身份与结果 | 复用同一 child 或裸 ToolCallId 不能混为同一任务 | Host／incarnation、parent、origin Turn／ToolCall、child、首个 task message 共同标识任务；原生 completion 才收尾，取消不当作失败。 |
-| Async Tasks | 原 Web 没有独立任务工作区 | 菜单、`/tasks`、`/children` 和 Activity 入口；搜索／状态排序、宽屏两栏、手机列表／详情切换、真实子会话预览及 Earlier／Newer。 |
+| Async Tasks | 原 Web 没有独立任务工作区 | 菜单、`/tasks` 和 Activity 入口；搜索／状态排序、宽屏两栏、手机列表／详情切换、真实子会话预览及 Earlier／Newer。 |
 | 子任务消息 | 主草稿与子草稿、迟到确认和重排可能串目标 | 每个完整 child 地址有独立版本化草稿；Steer／Follow-up 捕获原目标；任务未知受理项只在 Tasks 内处理，不进入父 composer 的 Edit instead，也不调用父草稿的确认清理。 |
 | 只读与未知受理 | 不能因为 UI 可以编辑，就推定有写权限或消息未到达 | 只读可留本地草稿但不能发送；未知受理保留正文并警告，显式重发仍用原目标，更新后的草稿不被旧确认清掉。旧 Host／incarnation 的未确认消息有独立原地址入口，可复制／丢弃，不能自动改投新实例。 |
 | 任务导航与正文保真 | 不能为了隐藏内部 JSON 而丢失来源／结果 | 派发工具有 Inspect task；详情可 Go to dispatch、Open child Session、Copy task result；完整子会话可沿原生 Parent session 返回。仅可靠关联的完成通知紧凑显示，Show message／Copy／Copy source／Find／export 保留原文。 |

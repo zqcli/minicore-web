@@ -98,15 +98,15 @@ test('only a matching parent completion becomes compact and its full original re
   }
 });
 
-test('tasks and children slash commands use built-in precedence and open Tasks without a target', () => {
+test('the Tasks command takes built-in precedence without a duplicate alias', () => {
   const seen = [], context = vm.createContext({ S: { state: { session: null } }, actions: { tasks: (...args) => seen.push(args) } });
   vm.runInContext(section('function builtin(', "ta.addEventListener('input'"), context);
-  for (const name of ['tasks', 'children']) {
-    const parsed = MC.parseSlash('/' + name, [{ name, description: 'conflicting template' }]);
-    assert.deepEqual(parsed, { builtin: name, arg: '' }); context.builtin(parsed);
-  }
-  assert.deepEqual(seen, [[], []]);
+  const parsed = MC.parseSlash('/tasks', [{ name: 'tasks', description: 'conflicting template' }]);
+  assert.deepEqual(parsed, { builtin: 'tasks', arg: '' });
+  context.builtin(parsed);
+  assert.deepEqual(seen, [[]]);
   assert.ok(MC.commandList([]).some(x => x.name === 'tasks' && x.builtin));
+  assert.equal(MC.parseSlash('/children', []).unknown, 'children');
 });
 
 test('task-message uncertainty cannot enter or mutate the parent composer tray', () => {

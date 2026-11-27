@@ -664,7 +664,7 @@ const BUILTINS = [
   ['new', 'Start a new session'], ['model', 'Choose the model and reasoning'], ['rename', 'Rename this session', '[title]'],
   ['compact', 'Compact the context now'], ['context', 'Show what fills the context'], ['changes', 'Show the changed files'],
   ['export', 'Share the transcript as Markdown'], ['find', 'Find in this session'], ['session', 'Show session details'],
-  ['sessions', 'Open the session list'], ['tasks', 'Open async tasks'], ['children', 'Open async tasks'],
+  ['sessions', 'Open the session list'], ['tasks', 'Open async tasks'],
   ['copy', 'Copy the last answer'], ['settings', 'Open settings'], ['help', 'Keyboard shortcuts'],
 ].map(([name, description, hint]) => ({ name, description, hint: hint || '', builtin: true }));
 const ALIAS = { diff: 'changes', resume: 'sessions', reasoning: 'model' };
